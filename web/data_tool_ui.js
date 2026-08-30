@@ -34,163 +34,47 @@ function chainCallback(object, property, callback) {
     }
 }
 
-// 🌟 动态切换参数与输入插槽辅助函数 (解耦复用函数，后续其他节点亦可直接调用) 🌟
-function addFormatWidgets(nodeType, formatWidgetName = 'container_type') {
-    chainCallback(nodeType.prototype, "onNodeCreated", function () {
-        const formatWidget = this.widgets?.find(w => w.name === formatWidgetName);
-        if (!formatWidget) return;
+// 🌟 辅助函数：简单模式控件显隐控制 🌟
+function updateWidgetsVisibility(node, visibleMap) {
+    if (!node || !node.widgets) return;
 
-        // 从节点定义中拿到当前格式的参数表
-        const formats = this.constructor.nodeData?.input?.required?.[formatWidgetName]?.[1]?.formats;
-        if (!formats) return;
-
-        // 收集 formats 中涉及的所有动态属性名（如 "index", "key_name", "keys_list"）
-        const allFormatWidgetNames = new Set();
-        for (const k in formats) {
-            if (Array.isArray(formats[k])) {
-                for (const item of formats[k]) {
-                    if (item && item[0]) allFormatWidgetNames.add(item[0]);
-                }
+    for (const w of node.widgets) {
+        if (w.name in visibleMap) {
+            const shouldShow = visibleMap[w.name];
+            w.hidden = !shouldShow;
+            if (w.inputEl) {
+                w.inputEl.style.display = shouldShow ? "" : "none";
             }
         }
+    }
 
-        // 1. 清理 ComfyUI 默认根据 INPUT_TYPES 自动创建的多余 widget 和 input 插槽
-        if (this.widgets) {
-            for (let i = this.widgets.length - 1; i >= 0; i--) {
-                const w = this.widgets[i];
-                if (w && w !== formatWidget && allFormatWidgetNames.has(w.name)) {
-                    w.onRemove?.();
-                    this.widgets.splice(i, 1);
-                }
-            }
-        }
-        if (this.inputs) {
-            for (let i = this.inputs.length - 1; i >= 0; i--) {
-                const input = this.inputs[i];
-                if (input && allFormatWidgetNames.has(input.name)) {
-                    this.removeInput(i);
-                }
-            }
-        }
+    node.setSize(node.computeSize());
+    node.graph?.setDirtyCanvas(true, true);
+}
 
-        const formatIdx = this.widgets.indexOf(formatWidget) + 1; // 动态参数起始位置
-        let currentCount = 0;
+// 🌟 容器节点键名预览文本框显隐更新函数 🌟
+function updateContainerKeysVisibility(node) {
+    if (!node || !node.widgets) return;
 
-        const update = (value) => {
-            // 智能转换与容错：兼容数字索引 0/1、数字字符串 "0"/"1" 或未定义值
-            let key = value;
-            if (typeof key === "number" && formatWidget.options?.values) {
-                key = formatWidget.options.values[key];
-            }
-            if (!key || !formats[key]) {
-                const keys = Object.keys(formats);
-                if (typeof value === "number" || (typeof value === "string" && !isNaN(Number(value)))) {
-                    key = keys[Number(value)] || keys[0];
-                } else {
-                    key = keys[0];
-                }
-            }
-            if (!formats[key]) return;
+    const keysWidget = node.widgets.find(w => w.name === "keys_list");
+    if (!keysWidget) return;
 
-            // 保持 formatWidget.value 为合法的 key 字符串
-            formatWidget.value = key;
+    const typeWidget = node.widgets.find(w => w.name === "container_type");
+    let containerType = typeWidget ? typeWidget.value : "Sequence (序列类)";
+    if (containerType && typeof containerType === "object" && containerType.container_type) {
+        containerType = containerType.container_type;
+    }
+    const isMap = typeof containerType === "string" ? containerType.includes("Map") : false;
 
-            // 1. 创建新 widget (使用 ComfyUI 的内置 app.widgets 工厂)
-            const newWidgets = [];
-            for (const wDef of formats[key]) {
-                let type = wDef[2]?.widgetType ?? wDef[1];
-                if (Array.isArray(type)) type = "COMBO";
+    keysWidget.hidden = !isMap;
+    if (keysWidget.inputEl) {
+        keysWidget.inputEl.style.display = isMap ? "" : "none";
+    }
 
-                if (app.widgets[type]) {
-                    app.widgets[type](this, wDef[0], wDef.slice(1), app);
-                    const w = this.widgets.pop();
-                    w.config = wDef.slice(1);
-                    if (w.name === "keys_list") {
-                        if (w.inputEl) {
-                            w.inputEl.readOnly = true;
-                            w.inputEl.placeholder = T("键名预览");
-                        }
-                    }
-                    newWidgets.push(w);
-                }
-            }
-
-            // 2. 替换旧 widget
-            const removed = this.widgets.splice(formatIdx, currentCount, ...newWidgets);
-            removed.forEach(w => w?.onRemove?.());
-
-            // 3. 彻底清理动态参数对应的输入插槽
-            if (this.inputs) {
-                for (let i = this.inputs.length - 1; i >= 0; i--) {
-                    const input = this.inputs[i];
-                    if (input && allFormatWidgetNames.has(input.name)) {
-                        this.removeInput(i);
-                    }
-                }
-            }
-
-            currentCount = newWidgets.length;
-            this.setSize(this.computeSize()); // 更新节点尺寸
-            this.graph?.setDirtyCanvas(true);
-        };
-
-        formatWidget.callback = function (v) {
-            update(v);
-        };
-
-        this._updateFormat = update;
-
-        // 初始执行一次 update
-        update(formatWidget.value);
-    });
-
-    // 2. 序列化 (onSerialize)
-    chainCallback(nodeType.prototype, "onSerialize", function (info) {
-        info.widgets_values = {};
-        if (!this.widgets) return;
-        for (let w of this.widgets) {
-            if (w && w.name && w.type !== "button") {
-                info.widgets_values[w.name] = w.value;
-            }
-        }
-    });
-
-    // 3. 反序列化与恢复 (onConfigure)
-    chainCallback(nodeType.prototype, "onConfigure", function (info) {
-        if (!this.widgets || !info || !info.widgets_values) return;
-
-        let widgetDict = info.widgets_values;
-
-        if (Array.isArray(widgetDict)) {
-            const dict = {};
-            for (let i = 0; i < this.widgets.length; i++) {
-                if (this.widgets[i] && this.widgets[i].name) {
-                    dict[this.widgets[i].name] = widgetDict[i];
-                }
-            }
-            widgetDict = dict;
-        }
-
-        if (typeof widgetDict === "object" && widgetDict !== null) {
-            if (formatWidgetName in widgetDict) {
-                const formatWidget = this.widgets.find(w => w.name === formatWidgetName);
-                if (formatWidget) {
-                    formatWidget.value = widgetDict[formatWidgetName];
-                    formatWidget.callback?.(formatWidget.value);
-                }
-            }
-
-            for (let w of this.widgets) {
-                if (!w || w.type === "button") continue;
-                if (w.name in widgetDict) {
-                    w.value = widgetDict[w.name];
-                    if (w.inputEl) {
-                        w.inputEl.value = w.value;
-                    }
-                }
-            }
-        }
-    });
+    if (node.computeSize) {
+        node.setSize(node.computeSize());
+    }
+    node.graph?.setDirtyCanvas(true, true);
 }
 
 const NODE_DATA_CACHE = {};
@@ -350,7 +234,7 @@ app.registerExtension({
                                 const newOption = `input/${data.name}`;
                                 await this.refreshLoadNode(newOption);
                             }
-                        } catch (e) { alert("❌ 网络或环境出错: " + e); }
+                        } catch (e) { alert(T("❌ 网络或环境出错: ") + e); }
                     }
                 };
                 document.body.append(fileInput);
@@ -428,18 +312,27 @@ app.registerExtension({
             };
         }
 
-        // ================= 【三点六】 张量维度长度节点：强化通配符端口与形状显示 =================
+        // ================= 【三点六】 张量维度长度节点：强化通配符端口与纯前端形状预览文本框 =================
         if (nodeData.name === "TensorDimensionLength") {
             if (nodeData.input && nodeData.input.required && nodeData.input.required.data) {
                 nodeData.input.required.data[0] = "*";
             }
 
-            const onNodeCreated = nodeType.prototype.onNodeCreated;
-            nodeType.prototype.onNodeCreated = function () {
-                const r = onNodeCreated ? onNodeCreated.apply(this, arguments) : undefined;
+            chainCallback(nodeType.prototype, "onNodeCreated", function () {
+                const node = this;
 
-                const shapeWidget = this.widgets?.find(w => w.name === "shape_preview");
+                // 纯前端动态创建只读多行文本框 shape_preview（不经由后端声明，无输入连线插槽）
+                let shapeWidget = node.widgets?.find(w => w.name === "shape_preview");
+                if (!shapeWidget) {
+                    if (app.widgets?.STRING) {
+                        app.widgets.STRING(node, "shape_preview", ["STRING", { multiline: true }], app);
+                        shapeWidget = node.widgets[node.widgets.length - 1];
+                    } else if (node.addWidget) {
+                        shapeWidget = node.addWidget("text", "shape_preview", "", () => { }, { multiline: true });
+                    }
+                }
                 if (shapeWidget) {
+                    shapeWidget.name = "shape_preview";
                     shapeWidget.options = shapeWidget.options || {};
                     shapeWidget.options.minHeight = 34;
                     shapeWidget.computeSize = (width) => [width || 200, Math.max(34, shapeWidget.options.minHeight || 34)];
@@ -448,10 +341,39 @@ app.registerExtension({
                         shapeWidget.inputEl.placeholder = T("张量形状预览");
                     }
                 }
+            });
 
-                this.setSize(this.computeSize());
-                return r;
-            };
+            chainCallback(nodeType.prototype, "onSerialize", function (info) {
+                if (!this.widgets || !info) return;
+                const shapeWidget = this.widgets.find(w => w.name === "shape_preview");
+                if (shapeWidget && info.widgets_values && typeof info.widgets_values === "object" && !Array.isArray(info.widgets_values)) {
+                    info.widgets_values["shape_preview"] = shapeWidget.value;
+                }
+            });
+
+            chainCallback(nodeType.prototype, "onConfigure", function (info) {
+                const node = this;
+                if (info && info.widgets_values) {
+                    const shapeWidget = node.widgets?.find(w => w.name === "shape_preview");
+                    if (shapeWidget) {
+                        let val = undefined;
+                        if (typeof info.widgets_values === "object" && !Array.isArray(info.widgets_values)) {
+                            val = info.widgets_values["shape_preview"];
+                        } else if (Array.isArray(info.widgets_values)) {
+                            const idx = node.widgets.indexOf(shapeWidget);
+                            if (idx !== -1 && idx < info.widgets_values.length) {
+                                val = info.widgets_values[idx];
+                            }
+                        }
+                        if (val !== undefined) {
+                            shapeWidget.value = val;
+                            if (shapeWidget.inputEl) {
+                                shapeWidget.inputEl.value = val;
+                            }
+                        }
+                    }
+                }
+            });
 
             const onExecuted = nodeType.prototype.onExecuted;
             nodeType.prototype.onExecuted = function (message) {
@@ -479,7 +401,74 @@ app.registerExtension({
                 nodeData.output[0] = "*";
             }
 
-            addFormatWidgets(nodeType, "container_type");
+            chainCallback(nodeType.prototype, "onNodeCreated", function () {
+                const node = this;
+
+                // 纯前端动态创建只读多行文本框 keys_list（不经由后端声明，无输入连线插槽）
+                let keysWidget = node.widgets?.find(w => w.name === "keys_list");
+                if (!keysWidget) {
+                    if (app.widgets?.STRING) {
+                        app.widgets.STRING(node, "keys_list", ["STRING", { multiline: true }], app);
+                        keysWidget = node.widgets[node.widgets.length - 1];
+                    } else if (node.addWidget) {
+                        keysWidget = node.addWidget("text", "keys_list", "", () => { }, { multiline: true });
+                    }
+                }
+                if (keysWidget) {
+                    keysWidget.name = "keys_list";
+                    if (keysWidget.inputEl) {
+                        keysWidget.inputEl.readOnly = true;
+                        keysWidget.inputEl.placeholder = T("键名预览");
+                    }
+                }
+
+                const typeWidget = node.widgets?.find(w => w.name === "container_type");
+                if (typeWidget) {
+                    chainCallback(typeWidget, "callback", function (val) {
+                        if (val !== undefined) typeWidget.value = val;
+                        updateContainerKeysVisibility(node);
+                    });
+                }
+
+                setTimeout(() => {
+                    updateContainerKeysVisibility(node);
+                }, 20);
+            });
+
+            chainCallback(nodeType.prototype, "onSerialize", function (info) {
+                if (!this.widgets || !info) return;
+                const keysWidget = this.widgets.find(w => w.name === "keys_list");
+                if (keysWidget && info.widgets_values && typeof info.widgets_values === "object" && !Array.isArray(info.widgets_values)) {
+                    info.widgets_values["keys_list"] = keysWidget.value;
+                }
+            });
+
+            chainCallback(nodeType.prototype, "onConfigure", function (info) {
+                const node = this;
+                if (info && info.widgets_values) {
+                    const keysWidget = node.widgets?.find(w => w.name === "keys_list");
+                    if (keysWidget) {
+                        let val = undefined;
+                        if (typeof info.widgets_values === "object" && !Array.isArray(info.widgets_values)) {
+                            val = info.widgets_values["keys_list"];
+                        } else if (Array.isArray(info.widgets_values)) {
+                            const idx = node.widgets.indexOf(keysWidget);
+                            if (idx !== -1 && idx < info.widgets_values.length) {
+                                val = info.widgets_values[idx];
+                            }
+                        }
+                        if (val !== undefined) {
+                            keysWidget.value = val;
+                            if (keysWidget.inputEl) {
+                                keysWidget.inputEl.value = val;
+                            }
+                        }
+                    }
+                }
+                setTimeout(() => {
+                    updateContainerKeysVisibility(node);
+                }, 20);
+            });
 
             const onExecuted = nodeType.prototype.onExecuted;
             nodeType.prototype.onExecuted = function (message) {
@@ -491,7 +480,6 @@ app.registerExtension({
                         if (keysWidget.inputEl) {
                             keysWidget.inputEl.value = message.keys_list[0];
                         }
-                        this.setSize(this.computeSize());
                         this.graph?.setDirtyCanvas(true);
                     }
                 }
@@ -507,7 +495,74 @@ app.registerExtension({
                 nodeData.output[0] = "*";
             }
 
-            addFormatWidgets(nodeType, "container_type");
+            chainCallback(nodeType.prototype, "onNodeCreated", function () {
+                const node = this;
+
+                // 纯前端动态创建只读多行文本框 keys_list（不经由后端声明，无输入连线插槽）
+                let keysWidget = node.widgets?.find(w => w.name === "keys_list");
+                if (!keysWidget) {
+                    if (app.widgets?.STRING) {
+                        app.widgets.STRING(node, "keys_list", ["STRING", { multiline: true }], app);
+                        keysWidget = node.widgets[node.widgets.length - 1];
+                    } else if (node.addWidget) {
+                        keysWidget = node.addWidget("text", "keys_list", "", () => { }, { multiline: true });
+                    }
+                }
+                if (keysWidget) {
+                    keysWidget.name = "keys_list";
+                    if (keysWidget.inputEl) {
+                        keysWidget.inputEl.readOnly = true;
+                        keysWidget.inputEl.placeholder = T("键名预览");
+                    }
+                }
+
+                const typeWidget = node.widgets?.find(w => w.name === "container_type");
+                if (typeWidget) {
+                    chainCallback(typeWidget, "callback", function (val) {
+                        if (val !== undefined) typeWidget.value = val;
+                        updateContainerKeysVisibility(node);
+                    });
+                }
+
+                setTimeout(() => {
+                    updateContainerKeysVisibility(node);
+                }, 20);
+            });
+
+            chainCallback(nodeType.prototype, "onSerialize", function (info) {
+                if (!this.widgets || !info) return;
+                const keysWidget = this.widgets.find(w => w.name === "keys_list");
+                if (keysWidget && info.widgets_values && typeof info.widgets_values === "object" && !Array.isArray(info.widgets_values)) {
+                    info.widgets_values["keys_list"] = keysWidget.value;
+                }
+            });
+
+            chainCallback(nodeType.prototype, "onConfigure", function (info) {
+                const node = this;
+                if (info && info.widgets_values) {
+                    const keysWidget = node.widgets?.find(w => w.name === "keys_list");
+                    if (keysWidget) {
+                        let val = undefined;
+                        if (typeof info.widgets_values === "object" && !Array.isArray(info.widgets_values)) {
+                            val = info.widgets_values["keys_list"];
+                        } else if (Array.isArray(info.widgets_values)) {
+                            const idx = node.widgets.indexOf(keysWidget);
+                            if (idx !== -1 && idx < info.widgets_values.length) {
+                                val = info.widgets_values[idx];
+                            }
+                        }
+                        if (val !== undefined) {
+                            keysWidget.value = val;
+                            if (keysWidget.inputEl) {
+                                keysWidget.inputEl.value = val;
+                            }
+                        }
+                    }
+                }
+                setTimeout(() => {
+                    updateContainerKeysVisibility(node);
+                }, 20);
+            });
 
             const onExecuted = nodeType.prototype.onExecuted;
             nodeType.prototype.onExecuted = function (message) {
@@ -519,7 +574,6 @@ app.registerExtension({
                         if (keysWidget.inputEl) {
                             keysWidget.inputEl.value = message.keys_list[0];
                         }
-                        this.setSize(this.computeSize());
                         this.graph?.setDirtyCanvas(true);
                     }
                 }
@@ -536,7 +590,9 @@ app.registerExtension({
                 if (message) {
                     if (message.background_image) {
                         this.properties = this.properties || {};
-                        this.properties.bg_image_path = message.background_image[0].filename;
+                        const filenames = message.background_image.map(img => img.filename);
+                        this.properties.bg_image_paths = filenames;
+                        this.properties.bg_image_path = filenames[0] || null;
                     }
                     if (message.keypoint_json) {
                         const jsonWidget = this.widgets.find(w => w.name === "pose_json");
@@ -638,10 +694,10 @@ app.registerExtension({
                         if (!res.ok) {
                             api.removeEventListener("executed", executeHandler);
                             api.removeEventListener("execution_cached", executeHandler);
-                            throw new Error("请求被拒绝");
+                            throw new Error(T("请求被拒绝"));
                         }
                     } catch (e) {
-                        alert("请求执行失败: " + e);
+                        alert(T("请求执行失败: ") + e);
                         btn.label = oldText;
                         app.canvas.draw(true, true);
                     }
@@ -661,7 +717,7 @@ app.registerExtension({
                         try {
                             poseData = JSON.parse(jsonWidget.value);
                         } catch (e) {
-                            alert("❌ 无法打开编辑器：文本框中的 JSON 格式无效，请检查！\n" + e.message);
+                            alert(T("❌ 无法打开编辑器：文本框中的 JSON 格式无效，请检查！") + "\n" + e.message);
                             return;
                         }
                     }
@@ -671,13 +727,13 @@ app.registerExtension({
                         if (poseData.length === 1) {
                             poseData = poseData[0];
                         } else {
-                            alert("❌ 无法打开编辑器：检测到多帧序列(批次)数据！目前仅支持编辑单帧 JSON。");
+                            alert(T("❌ 无法打开编辑器：检测到多帧序列(批次)数据！目前仅支持编辑单帧 JSON。"));
                             return;
                         }
                     }
 
                     if (!poseData || typeof poseData !== 'object' || !poseData.people) {
-                        alert("❌ 无法打开编辑器：数据格式不正确，缺少 'people' 键。");
+                        alert(T("❌ 无法打开编辑器：数据格式不正确，缺少 'people' 键。"));
                         return;
                     }
 
