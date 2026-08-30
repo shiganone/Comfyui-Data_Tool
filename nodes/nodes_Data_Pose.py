@@ -4,6 +4,7 @@ import torch
 import math
 import re
 import colorsys
+from comfy_api.latest import io
 
 try:
     import cv2
@@ -1296,29 +1297,34 @@ class UniversalPoseRenderer:
         return (out_tensor, mask_tensor)
 
 
-# ================= ✏️ 通用型 Pose 编辑器 (基础解析引擎) =================
-class UniversalPoseEditor:
+# ================= ✏️ 通用型 Pose 编辑器 (基础解析引擎 - V3) =================
+class UniversalPoseEditor(io.ComfyNode):
     @classmethod
-    def INPUT_TYPES(s):
+    def define_schema(cls):
         # 提供一个标准单帧的初始空模版，防止初次加载时报错
         default_json = '{\n  "canvas_width": 512,\n  "canvas_height": 512,\n  "people": []\n}'
-        return {
-            "required": {
-                "pose_json": ("STRING", {"multiline": True, "default": default_json, "tooltip": "在此输入合法的单帧 OpenPose JSON 格式字符串"}),
-            },
-            "optional": {
-                "background_image": ("IMAGE", {"tooltip": "背景图片"}),
-                "keypoint": ("POSE_KEYPOINT", {"tooltip": "输入关键点数据，可点击“更新关键点”按钮将其转换为JSON覆盖到文本框中"}),
-            }
-        }
-        
-    RETURN_TYPES = ("POSE_KEYPOINT",)
-    # 🔥 必须设置为 True，否则 ComfyUI 不会把该节点的 {"ui": ...} 返回给前端
-    OUTPUT_NODE = True 
-    FUNCTION = "parse_pose"
-    CATEGORY = "Data_Tool/Data_Pose"
+        return io.Schema(
+            node_id="UniversalPoseEditor",
+            display_name="✏️ 姿态编辑 Universal Pose Editor",
+            category="Data_Tool/Data_Pose",
+            is_output_node=True,
+            inputs=[
+                io.String.Input("pose_json", multiline=True, default=default_json, tooltip="在此输入合法的单帧 OpenPose JSON 格式字符串"),
+                io.Image.Input("background_image", optional=True, tooltip="背景图片"),
+                io.Custom("POSE_KEYPOINT").Input("keypoint", optional=True, tooltip="输入关键点数据，可点击“更新关键点”按钮将其转换为JSON覆盖到文本框中"),
+            ],
+            outputs=[
+                io.Custom("POSE_KEYPOINT").Output(display_name="POSE_KEYPOINT"),
+            ]
+        )
 
-    def parse_pose(self, pose_json, background_image=None, keypoint=None):
+    @classmethod
+    def execute(
+        cls,
+        pose_json: str,
+        background_image: torch.Tensor = None,
+        keypoint: any = None,
+    ) -> io.NodeOutput:
         import json
         import os
         import uuid
@@ -1353,23 +1359,39 @@ class UniversalPoseEditor:
             print(f"\n⚠️ [Data_Tool 警告] Pose编辑器: 骨架结构损坏。已静默回退为空白画布。")
             data = default_data
 
-        # ================= 底图张量跨端转换逻辑 =================
+        # ================= 底图张量跨端转换逻辑 (支持批次与多图序列) =================
         ui_update = {}
         if background_image is not None:
-            # 取批次的第 0 帧，剥离 Batch 维度: (1, H, W, C) -> (H, W, C)
-            img_tensor = background_image[0]
-            # 缩放至 0-255 并转为 uint8 格式
-            img_np = (img_tensor.cpu().numpy() * 255.0).clip(0, 255).astype(np.uint8)
-            pil_img = Image.fromarray(img_np)
-            
-            # 存入 ComfyUI 官方的 temp 临时文件夹中
             temp_dir = folder_paths.get_temp_directory()
-            filename = f"pose_editor_bg_{uuid.uuid4().hex[:8]}.png"
-            file_path = os.path.join(temp_dir, filename)
-            pil_img.save(file_path)
+            bg_list = []
             
-            # 按照 ComfyUI PreviewImage 的 standard format 发送给前端
-            ui_update["background_image"] = [{"filename": filename, "subfolder": "", "type": "temp"}]
+            # 统一提取张量列表 (解包 Batch 维度)
+            tensor_list = []
+            if isinstance(background_image, (list, tuple)):
+                for item in background_image:
+                    if isinstance(item, torch.Tensor):
+                        if item.ndim == 4:
+                            for b in range(item.shape[0]):
+                                tensor_list.append(item[b])
+                        elif item.ndim == 3:
+                            tensor_list.append(item)
+            elif isinstance(background_image, torch.Tensor):
+                if background_image.ndim == 4:
+                    for b in range(background_image.shape[0]):
+                        tensor_list.append(background_image[b])
+                elif background_image.ndim == 3:
+                    tensor_list.append(background_image)
+            
+            for idx, img_tensor in enumerate(tensor_list):
+                img_np = (img_tensor.cpu().numpy() * 255.0).clip(0, 255).astype(np.uint8)
+                pil_img = Image.fromarray(img_np)
+                filename = f"pose_editor_bg_{uuid.uuid4().hex[:8]}_{idx}.png"
+                file_path = os.path.join(temp_dir, filename)
+                pil_img.save(file_path)
+                bg_list.append({"filename": filename, "subfolder": "", "type": "temp"})
+            
+            if bg_list:
+                ui_update["background_image"] = bg_list
 
         # ================= 输入 keypoint 覆盖文本框逻辑 =================
         if keypoint is not None:
@@ -1388,12 +1410,12 @@ class UniversalPoseEditor:
                 except Exception as e:
                     print(f"⚠️ [Data_Tool 警告] keypoint序列化JSON失败: {e}")
 
-        result_data = ([data],)
+        result_data = [data]
         
         if ui_update:
-            return {"ui": ui_update, "result": result_data}
+            return io.NodeOutput(result_data, ui=ui_update)
         else:
-            return {"result": result_data}
+            return io.NodeOutput(result_data)
 
 
 NODE_CLASS_MAPPINGS = {

@@ -1,5 +1,7 @@
 ﻿import copy
 import torch
+from typing import TypedDict, Literal
+from comfy_api.latest import io
 from ..utils import any_type, calculate_slice_indices, validate_compatibility
 
 
@@ -293,59 +295,70 @@ class BatchFrameRateConverter:
                 return (data,)
 
 
-# ================= 📦 容器内容提取 (Container Element Extractor) =================
-class ContainerElementExtractor:
-    @classmethod
-    def INPUT_TYPES(s):
-        return {
-            "required": {
-                "container": (any_type, {"forceInput": True, "tooltip": "连入python基础容器类数据"}),
-                "container_type": (["Sequence (序列类)", "Map (映射类)"], {
-                    "default": "Sequence (序列类)",
-                    "formats": {
-                        "Sequence (序列类)": [
-                            ["index", "INT", {"default": 0, "min": -999999, "max": 999999, "step": 1}]
-                        ],
-                        "Map (映射类)": [
-                            ["key_name", "STRING", {"default": ""}],
-                            ["keys_list", "STRING", {"default": "", "multiline": True}]
-                        ]
-                    }
-                }),
-            },
-            "optional": {
-                "index": ("INT", {"default": 0, "min": -999999, "max": 999999, "step": 1}),
-                "key_name": ("STRING", {"default": ""}),
-            }
-        }
-    
-    RETURN_TYPES = (any_type,)
-    RETURN_NAMES = ("value",)
-    FUNCTION = "extract"
-    OUTPUT_NODE = True
-    CATEGORY = "Data_Tool/Data_Any"
+# ================= 📦 容器内容提取 (Container Element Extractor - V3) =================
+class ContainerElementExtractor(io.ComfyNode):
+    """
+    根据容器类型（Sequence / Map）提取元素
+    """
+    class ContainerTypeTypedDict(TypedDict):
+        container_type: Literal["Sequence (序列类)", "Map (映射类)"]
+        index: int
+        key_name: str
 
-    def extract(self, container, container_type, **kwargs):
-        if "Sequence" in container_type:
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="ContainerElementExtractor",
+            display_name="📦 容器内容提取 Container Element Extractor",
+            category="Data_Tool/Data_Any",
+            is_output_node=True,
+            inputs=[
+                io.AnyType.Input("container", tooltip="连入python基础容器类数据"),
+                io.DynamicCombo.Input(
+                    "container_type",
+                    tooltip="选择容器类型：Sequence (序列类) 或 Map (映射类)",
+                    options=[
+                        io.DynamicCombo.Option("Sequence (序列类)", [
+                            io.Int.Input("index", default=0, min=-999999, max=999999, step=1, tooltip="提取的索引位置"),
+                        ]),
+                        io.DynamicCombo.Option("Map (映射类)", [
+                            io.String.Input("key_name", default="", tooltip="提取的键名"),
+                        ]),
+                    ],
+                ),
+            ],
+            outputs=[
+                io.AnyType.Output(display_name="value"),
+            ]
+        )
+
+    @classmethod
+    def execute(
+        cls,
+        container: any,
+        container_type: ContainerTypeTypedDict,
+    ) -> io.NodeOutput:
+        c_type = container_type["container_type"]
+        if "Sequence" in c_type:
+            index = container_type.get("index", 0)
             try:
-                index = int(kwargs.get("index", 0))
+                index_val = int(index)
             except (ValueError, TypeError):
-                index = 0
+                index_val = 0
 
             if not hasattr(container, "__getitem__"):
                 raise ValueError(f"Expected a Sequence (list/tuple), but got {type(container).__name__}")
             
             try:
-                val = container[index]
-                return (val,)
+                val = container[index_val]
+                return io.NodeOutput(val)
             except IndexError:
                 len_info = f" (length {len(container)})" if hasattr(container, "__len__") else ""
-                raise IndexError(f"List/Tuple index {index} out of range{len_info}")
+                raise IndexError(f"List/Tuple index {index_val} out of range{len_info}")
             except Exception as e:
-                raise ValueError(f"Failed to access index {index} on {type(container).__name__}: {str(e)}")
+                raise ValueError(f"Failed to access index {index_val} on {type(container).__name__}: {str(e)}")
         else:
-            key_name = kwargs.get("key_name", "")
-            
+            key_name = container_type.get("key_name", "")
             # 收集字典全部键名供前端展示
             keys_str = ""
             if isinstance(container, dict):
@@ -360,21 +373,21 @@ class ContainerElementExtractor:
                 if hasattr(container, "__getitem__"):
                     try:
                         val = container[key_name]
-                        return {"ui": {"keys_list": [keys_str]}, "result": (val,)}
+                        return io.NodeOutput(val, ui={"keys_list": [keys_str]})
                     except Exception:
                         pass
                 raise ValueError(f"Expected a Map (dict), but got {type(container).__name__}")
             
-            # Smart fallback for key types (int, float, bool)
+            # 智能兼容键类型转换 (int, float, bool)
             if key_name in container:
                 val = container[key_name]
-                return {"ui": {"keys_list": [keys_str]}, "result": (val,)}
+                return io.NodeOutput(val, ui={"keys_list": [keys_str]})
             
             try:
                 int_key = int(key_name)
                 if int_key in container:
                     val = container[int_key]
-                    return {"ui": {"keys_list": [keys_str]}, "result": (val,)}
+                    return io.NodeOutput(val, ui={"keys_list": [keys_str]})
             except ValueError:
                 pass
                 
@@ -382,61 +395,72 @@ class ContainerElementExtractor:
                 float_key = float(key_name)
                 if float_key in container:
                     val = container[float_key]
-                    return {"ui": {"keys_list": [keys_str]}, "result": (val,)}
+                    return io.NodeOutput(val, ui={"keys_list": [keys_str]})
             except ValueError:
                 pass
                 
             if key_name.lower() == "true" and True in container:
                 val = container[True]
-                return {"ui": {"keys_list": [keys_str]}, "result": (val,)}
+                return io.NodeOutput(val, ui={"keys_list": [keys_str]})
             elif key_name.lower() == "false" and False in container:
                 val = container[False]
-                return {"ui": {"keys_list": [keys_str]}, "result": (val,)}
+                return io.NodeOutput(val, ui={"keys_list": [keys_str]})
             
-            # 特殊容错：如果 key_name 为空且未在字典中找到，不抛出崩溃，而是返回 (None,) 使得 UI 仍然能收到并显示 keys_list
+            # 特殊容错：如果 key_name 为空且未在字典中找到，不抛出崩溃，而是返回 None 使得 UI 仍然能收到并显示 keys_list
             if key_name == "":
-                return {"ui": {"keys_list": [keys_str]}, "result": (None,)}
+                return io.NodeOutput(None, ui={"keys_list": [keys_str]})
 
             raise KeyError(f"Key '{key_name}' not found in dict. Available keys: {list(container.keys())}")
 
 
-# ================= 📦 容器内容写入 (Container Element Writer) =================
-class ContainerElementWriter:
-    @classmethod
-    def INPUT_TYPES(s):
-        return {
-            "required": {
-                "container": (any_type, {"forceInput": True, "tooltip": "连入目标python基础容器"}),
-                "value": (any_type, {"forceInput": True, "tooltip": "连入需要写入的新数据"}),
-                "container_type": (["Sequence (序列类)", "Map (映射类)"], {
-                    "default": "Sequence (序列类)",
-                    "formats": {
-                        "Sequence (序列类)": [
-                            ["index", "INT", {"default": 0, "min": 0, "max": 999999, "step": 1}]
-                        ],
-                        "Map (映射类)": [
-                            ["key_name", "STRING", {"default": ""}],
-                            ["keys_list", "STRING", {"default": "", "multiline": True}]
-                        ]
-                    }
-                }),
-            },
-            "optional": {
-                "index": ("INT", {"default": 0, "min": 0, "max": 999999, "step": 1}),
-                "key_name": ("STRING", {"default": ""}),
-            }
-        }
-    
-    RETURN_TYPES = (any_type,)
-    RETURN_NAMES = ("container",)
-    FUNCTION = "write"
-    OUTPUT_NODE = True
-    CATEGORY = "Data_Tool/Data_Any"
+# ================= 📦 容器内容写入 (Container Element Writer - V3) =================
+class ContainerElementWriter(io.ComfyNode):
+    """
+    根据容器类型（Sequence / Map）写入元素
+    """
+    class ContainerTypeTypedDict(TypedDict):
+        container_type: Literal["Sequence (序列类)", "Map (映射类)"]
+        index: int
+        key_name: str
 
-    def write(self, container, value, container_type, **kwargs):
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="ContainerElementWriter",
+            display_name="📦 容器内容写入 Container Element Writer",
+            category="Data_Tool/Data_Any",
+            is_output_node=True,
+            inputs=[
+                io.AnyType.Input("container", tooltip="连入目标python基础容器"),
+                io.AnyType.Input("value", tooltip="连入需要写入的新数据"),
+                io.DynamicCombo.Input(
+                    "container_type",
+                    tooltip="选择容器类型：Sequence (序列类) 或 Map (映射类)",
+                    options=[
+                        io.DynamicCombo.Option("Sequence (序列类)", [
+                            io.Int.Input("index", default=0, min=0, max=999999, step=1, tooltip="写入的索引位置"),
+                        ]),
+                        io.DynamicCombo.Option("Map (映射类)", [
+                            io.String.Input("key_name", default="", tooltip="写入的键名"),
+                        ]),
+                    ],
+                ),
+            ],
+            outputs=[
+                io.AnyType.Output(display_name="container"),
+            ]
+        )
+
+    @classmethod
+    def execute(
+        cls,
+        container: any,
+        value: any,
+        container_type: ContainerTypeTypedDict,
+    ) -> io.NodeOutput:
         import copy
         
-        # Shallow copy to prevent mutating other nodes' states, but keep complex object references
+        # 浅拷贝防止改变其他节点状态，但保留复杂对象引用
         try:
             if isinstance(container, list):
                 new_container = list(container)
@@ -449,14 +473,17 @@ class ContainerElementWriter:
         except Exception:
             new_container = container
 
-        if "Sequence" in container_type:
-            try:
-                index = int(kwargs.get("index", 0))
-            except (ValueError, TypeError):
-                index = 0
+        c_type = container_type["container_type"]
 
-            if index < 0:
-                raise ValueError(f"Index must be non-negative for sequence writing. Got {index}")
+        if "Sequence" in c_type:
+            index = container_type.get("index", 0)
+            try:
+                index_val = int(index)
+            except (ValueError, TypeError):
+                index_val = 0
+
+            if index_val < 0:
+                raise ValueError(f"Index must be non-negative for sequence writing. Got {index_val}")
             
             if not isinstance(new_container, list):
                 if isinstance(new_container, tuple):
@@ -465,24 +492,24 @@ class ContainerElementWriter:
                     new_container = [new_container]
 
             curr_len = len(new_container)
-            if index >= curr_len:
-                # Expand with None (Python's empty/null value)
-                new_container.extend([None] * (index - curr_len + 1))
+            if index_val >= curr_len:
+                # 使用 None 填充扩展序列
+                new_container.extend([None] * (index_val - curr_len + 1))
             
-            new_container[index] = value
+            new_container[index_val] = value
             
             if isinstance(container, tuple):
-                return (tuple(new_container),)
-            return (new_container,)
+                return io.NodeOutput(tuple(new_container))
+            return io.NodeOutput(new_container)
         else:
-            key_name = kwargs.get("key_name", "")
+            key_name = container_type.get("key_name", "")
             if not isinstance(new_container, dict):
                 if not new_container:
                     new_container = {}
                 else:
                     raise ValueError(f"Expected a Map (dict), but got {type(new_container).__name__}")
             
-            # Smart key type matching
+            # 智能类型键名匹配
             actual_key = key_name
             try:
                 int_key = int(key_name)
@@ -503,7 +530,7 @@ class ContainerElementWriter:
                 except Exception:
                     pass
 
-            return {"ui": {"keys_list": [keys_str]}, "result": (new_container,)}
+            return io.NodeOutput(new_container, ui={"keys_list": [keys_str]})
 
 
 NODE_CLASS_MAPPINGS = {

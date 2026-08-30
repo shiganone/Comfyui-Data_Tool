@@ -1,4 +1,5 @@
 ﻿import torch
+from comfy_api.latest import io
 from ..utils import any_type, validate_compatibility, parse_color, calculate_slice_indices
 import re
 import math
@@ -350,25 +351,30 @@ class MaskDrawColor:
         return (image,)
 
 
-# ================= 🧮 张量维度长度节点 (Tensor Dimension Length) =================
-class TensorDimensionLength:
+# ================= 🧮 张量维度长度节点 (Tensor Dimension Length - V3) =================
+class TensorDimensionLength(io.ComfyNode):
     @classmethod
-    def INPUT_TYPES(s):
-        return {
-            "required": {
-                "data": (any_type, {"forceInput": True, "tooltip": "输入要计算维度长度的数据"}),
-                "dim": ("INT", {"default": 0, "min": -10, "max": 10, "step": 1, "tooltip": "欲获取长度的维度索引"}),
-                "shape_preview": ("STRING", {"default": "", "multiline": True}),
-            }
-        }
-    
-    RETURN_TYPES = ("INT",)
-    RETURN_NAMES = ("len",)
-    FUNCTION = "get_dim_length"
-    OUTPUT_NODE = True
-    CATEGORY = "Data_Tool/Data_Tensor"
+    def define_schema(cls):
+        return io.Schema(
+            node_id="TensorDimensionLength",
+            display_name="🧮 张量维度长度 Tensor Dimension Length",
+            category="Data_Tool/Data_Tensor",
+            is_output_node=True,
+            inputs=[
+                io.AnyType.Input("data", tooltip="输入要计算维度长度的数据"),
+                io.Int.Input("dim", default=0, min=-10, max=10, step=1, tooltip="欲获取长度的维度索引"),
+            ],
+            outputs=[
+                io.Int.Output(display_name="len"),
+            ]
+        )
 
-    def get_dim_length(self, data, dim=0, shape_preview=""):
+    @classmethod
+    def execute(
+        cls,
+        data: any,
+        dim: int = 0,
+    ) -> io.NodeOutput:
         import torch
         import numpy as np
         
@@ -387,7 +393,7 @@ class TensorDimensionLength:
 
         dim_len = int(shape[dim])
 
-        return {"ui": {"text": [shape_str], "shape_preview": [shape_str]}, "result": (dim_len,)}
+        return io.NodeOutput(dim_len, ui={"shape_preview": [shape_str], "text": [shape_str]})
 
 
 NODE_CLASS_MAPPINGS = {
