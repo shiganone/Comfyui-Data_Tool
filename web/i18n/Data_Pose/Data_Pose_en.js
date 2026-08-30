@@ -3,46 +3,31 @@
 Object.assign(window.DataTool_I18N.EN, {
     "RescaleKeypoints": {
         title: "📐 Rescale 2D Keypoints",
-        widgets: {
-            "width": "Width",
-            "height": "Height",
-            "resize_mode": "Resize Mode",
-            "alignment": "Alignment",
-            "offset_x": "Offset X",
-            "offset_y": "Offset Y",
-            "output_absolute": "Output Absolute Pixels"
-        },
+        widgets: {},
         help: `
 <div style="font-family: Arial, sans-serif;">
     <h3 style="margin-top: 0; color: #4af;">📐 Node Functionality</h3>
     Remaps the resolution of keypoint format skeleton data.<br>
     <b>Inputs</b><br>keypoints: Original skeleton data batch.<br>
-    <b>Outputs</b><br>POSE_KEYPOINTS: Rescaled skeleton data batch.<br>
+    <b>Outputs</b><br>POSE_KEYPOINT: Rescaled skeleton data batch.<br>
     <b>Parameters</b><br>
-    • <b>Width/Height</b>: Target resolution for remapping.<br>
-    • <b>Resize Mode</b>:<br>
+    • <b>width</b> / <b>height</b>: Target resolution for remapping.<br>
+    • <b>resize_mode</b>:<br>
     &nbsp;&nbsp;· Stretch: Changes aspect ratio, stretches width and height to fill.<br>
     &nbsp;&nbsp;· Fit: Maintains aspect ratio, fits into the new resolution, padding any remaining areas with empty space.<br>
     &nbsp;&nbsp;· Crop: Maintains aspect ratio, fills the new resolution, cropping any excess areas.<br>
     &nbsp;&nbsp;· Keep: Maintains original framing, only changes canvas size.<br>
     &nbsp;&nbsp;· Fit Height: Maintains aspect ratio, matches new height, width cropped/padded.<br>
     &nbsp;&nbsp;· Fit Width: Maintains aspect ratio, matches new width, height cropped/padded.<br>
-    • <b>Alignment</b>: 3x3 grid alignment. Top/bottom is invalid for Fit Height, left/right is invalid for Fit Width.<br>
-    • <b>Offset X/Y</b>: Manually adjust the overall translation.<br>
-    • <b>Output Absolute Pixels</b>: If enabled, outputs absolute pixel coordinates; if disabled, outputs 0~1 relative coordinates.
+    • <b>alignment</b>: 3x3 grid alignment. Top/bottom is invalid for Fit Height, left/right is invalid for Fit Width.<br>
+    • <b>offset_x</b> / <b>offset_y</b>: Manually adjust the overall translation.<br>
+    • <b>output_absolute</b>: If enabled, outputs absolute pixel coordinates; if disabled, outputs 0~1 relative coordinates.
 </div>`
     },
 
     "KeypointConfidenceModifier": {
         title: "🎯 Keypoint Confidence Modifier",
-        widgets: {
-            "start_index": "Start Index",
-            "end_index": "End Index",
-            "target_score": "Target Score",
-            "modify_target": "Modify Target",
-            "delete_mode": "Delete Mode",
-            "edit_commands": "Text Box"
-        },
+        widgets: {},
         help: `
 <div style="font-family: Arial, sans-serif;">
     <h3 style="margin-top: 0; color: #4af;">🎯 Node Functionality</h3>
@@ -50,14 +35,14 @@ Object.assign(window.DataTool_I18N.EN, {
     <b>Inputs</b><br>keypoints: Original pose keypoint batch.<br>
     <b>Outputs</b><br>POSE_KEYPOINT: Modified pose keypoint batch.<br>
     <b>Parameters</b><br>
-    • <b>Start Index</b>: Start of the batch portion to process.<br>
-    • <b>End Index</b>: End of the batch portion to process. If set to <b>-1</b>, it represents modifying all frames from the Start Index to the very last frame; automatically truncated if it exceeds the batch length.<br>
-    • <b>Target Score</b>: New confidence score for the target keypoints.<br>
-    • <b>Modify Target</b>:<br>
-    &nbsp;&nbsp;· Selected: Applies the modification/deletion only to the keypoints selected in the Text Box.<br>
-    &nbsp;&nbsp;· Unselected: Applies the modification/deletion only to the keypoints NOT selected in the Text Box.<br>
-    • <b>Delete Mode</b>: If enabled, physically deletes the corresponding target keypoints from the data. (For special cases only, generally keep this disabled)<br>
-    • <b>Text Box</b>: Input the specified keypoint names, indices, or use hyphens to input ranges (e.g., <b>0-5</b>).<br>
+    • <b>start_index</b>: Start of the batch portion to process.<br>
+    • <b>end_index</b>: End of the batch portion to process. If set to <b>-1</b>, it represents modifying all frames from the start_index to the very last frame; automatically truncated if it exceeds the batch length.<br>
+    • <b>target_score</b>: New confidence score for the target keypoints.<br>
+    • <b>modify_target</b>:<br>
+    &nbsp;&nbsp;· Selected: Applies the modification/deletion only to the keypoints selected in edit_commands.<br>
+    &nbsp;&nbsp;· Unselected: Applies the modification/deletion only to the keypoints NOT selected in edit_commands.<br>
+    • <b>delete_mode</b>: If enabled, physically deletes the corresponding target keypoints from the data.<br>
+    • <b>edit_commands</b>: Input the specified keypoint names, indices, or use hyphens to input ranges (e.g., <b>0-5</b>).<br>
     <hr style="border-color: #444;">
     <h3 style="color: #4af;">✨ Keypoint Layout & Shortcut Mapping</h3>
     Supports direct numeric inputs, ranges (e.g., 0-5), or the following shortcut names on the left of the colons (comma or space separated).<br><br>
@@ -93,9 +78,9 @@ Object.assign(window.DataTool_I18N.EN, {
     <h3 style="margin-top: 0; color: #4af;">✋ Node Functionality</h3>
     Zeros out the data of hand keypoints that exceed the detection distance from the root hand keypoint.<br>
     <b>Inputs</b><br>keypoints: Original batch.<br>
-    <b>Outputs</b><br>POSE_KEYPOINTS: Filtered batch.<br>
+    <b>Outputs</b><br>POSE_KEYPOINT: Filtered batch.<br>
     <b>Parameters</b><br>
-    • <b>Threshold</b>: The detection distance used for filtering.
+    • <b>threshold</b>: The detection distance threshold used for filtering.
 </div>`
     },
 
@@ -107,9 +92,9 @@ Object.assign(window.DataTool_I18N.EN, {
     <h3 style="margin-top: 0; color: #4af;">🦶 Node Functionality</h3>
     Converts SDPose 3-point feet to ViTPose 1-point feet by merging the two toe points and removing the heel point.<br>
     <b>Inputs</b><br>keypoints: Original batch.<br>
-    <b>Outputs</b><br>POSE_KEYPOINTS: Converted batch.<br>
+    <b>Outputs</b><br>POSE_KEYPOINT: Converted batch.<br>
     <b>Parameters</b><br>
-    • <b>Score Method</b>: How to calculate the confidence score of the new merged single toe point from the two SDPose toe points.<br>
+    • <b>score_method</b>: How to calculate the confidence score of the new merged single toe point from the two SDPose toe points.<br>
     &nbsp;&nbsp;· Max: Uses the higher confidence score.<br>
     &nbsp;&nbsp;· Min: Uses the lower confidence score.<br>
     &nbsp;&nbsp;· Average: Uses the average of the two confidence scores.
@@ -130,14 +115,7 @@ Object.assign(window.DataTool_I18N.EN, {
 
     "NLF_Orientation_Parser": {
         title: "🧭 NLF Orientation Parser",
-        widgets: {
-            "person_index": "Target Index",
-            "body_part": "Body Part",
-            "default_direction": "Fallback Direction",
-            "yaw_capture_range": "Yaw Capture Range",
-            "pitch_capture_range": "Pitch Capture Range",
-            "active_directions": "Text Box"
-        },
+        widgets: {},
         help: `
 <div style="font-family: Arial, sans-serif;">
     <h3 style="margin-top: 0; color: #4af;">🧭 Node Functionality</h3>
@@ -145,11 +123,11 @@ Object.assign(window.DataTool_I18N.EN, {
     <b>Inputs</b><br>orientations: Data from the Pose Orientation node.<br>
     <b>Outputs</b><br>labels_batch: Parsed direction labels.<br>
     <b>Parameters</b><br>
-    • <b>Target Index</b>: >= 0 to parse a specific character index; -1 to parse all characters.<br>
-    • <b>Body Part</b>: Choose to extract Chest, Pelvis, Average, or All.<br>
-    • <b>Fallback Direction</b>: Default direction output if the data is out of range for all active labels.<br>
-    • <b>Yaw/Pitch Capture Range</b>: Detection range for active directions. Value is divided by 2 for the capture radius. e.g., 90 means ±45 degrees.<br>
-    • <b>Text Box</b>: Input labels to activate. Detects and outputs these labels based on the capture range.<br>
+    • <b>person_index</b>: >= 0 to parse a specific character index; -1 to parse all characters.<br>
+    • <b>body_part</b>: Choose to extract Chest, Pelvis, Average, or All.<br>
+    • <b>default_direction</b>: Fallback direction output if the data is out of range for all active labels.<br>
+    • <b>yaw_capture_range</b> / <b>pitch_capture_range</b>: Detection range for active directions. Value is divided by 2 for the capture radius. e.g., 90 means ±45 degrees.<br>
+    • <b>active_directions</b>: Input labels to activate. Detects and outputs these labels based on the capture range.<br>
     <hr style="border-color: #444;">
     <h3 style="color: #4af;">✨ 26 Available Direction Labels</h3>
     Input the corresponding letters to activate directions. Comma or space separated.<br><br>
@@ -169,9 +147,7 @@ Object.assign(window.DataTool_I18N.EN, {
 
     "Direction_Modifier": {
         title: "🧭 Direction Modifier",
-        widgets: {
-            "target_direction": "Target Direction",
-        },
+        widgets: {},
         help: `
 <div style="font-family: Arial, sans-serif;">
     <h3 style="margin-top: 0; color: #4af;">🧭 Node Functionality</h3>
@@ -179,8 +155,8 @@ Object.assign(window.DataTool_I18N.EN, {
     <b>Inputs</b><br>labels_batch: Original direction labels.<br>
     <b>Outputs</b><br>labels_batch: Modified direction labels.<br>
     <b>Parameters</b><br>
-    • <b>Target Direction</b>: The target direction to modify into.<br>
-    • <b>Text Box</b>: Input the labels to be modified. It will detect the corresponding labels from the orientation data and replace them with the target direction.<br>
+    • <b>target_direction</b>: The target direction to modify into.<br>
+    • <b>source_directions</b>: Input the labels to be modified. It will detect the corresponding labels from the orientation data and replace them with the target direction.<br>
     <hr style="border-color: #444;">
     <h3 style="color: #4af;">✨ 26 Available Direction Labels</h3>
     Input the corresponding letters to activate directions. Comma or space separated.<br><br>
@@ -200,6 +176,7 @@ Object.assign(window.DataTool_I18N.EN, {
 
     "PoseBackgroundOptions": {
         title: "Pose Background Options",
+        widgets: {},
         help: `
 <div style="font-family: Arial, sans-serif;">
     <h3 style="margin-top: 0; color: #4af;">Node Functionality</h3>
@@ -209,14 +186,15 @@ Object.assign(window.DataTool_I18N.EN, {
     <b>Parameters</b><br>
     • <b>bg_color</b>: The background color for the drawn keypoints. Supports Hex (#000000), RGB (0,0,0), or Decimal integers.<br>
     • <b>draw_only_bg</b>: When enabled, the UniversalPoseRenderer will only render the background mask and skip drawing the color skeletons.<br>
-    • <b>[body/face/hand/foot]_point_radius</b>: Controls the background expansion radius for the keypoints and connections of the corresponding body part.<br>
-    • <b>[body/face/hand/foot]_hull</b>: When enabled, calculates the bounding polygon of the valid keypoints and fills it with the background color. (The body hull is calculated based solely on 5 core points: collarbone, shoulders, and hips).<br>
-    • <b>[body/face/hand/foot]_infill_expand</b>: Controls the outward expansion distance (in pixels) for the infill polygon of the corresponding body part.
+    • <b>body_point_radius</b> / <b>face_point_radius</b> / <b>hand_point_radius</b> / <b>foot_point_radius</b>: Controls the background expansion radius for keypoints and connections of the corresponding body part.<br>
+    • <b>body_hull</b> / <b>face_hull</b> / <b>hand_hull</b> / <b>foot_hull</b>: When enabled, calculates the bounding polygon of valid keypoints and fills it with the background color. (The body hull is calculated based solely on 5 core points: collarbone, shoulders, and hips).<br>
+    • <b>body_infill_expand</b> / <b>face_infill_expand</b> / <b>hand_infill_expand</b> / <b>foot_infill_expand</b>: Controls the outward expansion distance (in pixels) for the infill polygon of the corresponding body part.
 </div>`
     },
 
     "UniversalPoseRenderer": {
         title: "🎨 Universal Pose Renderer",
+        widgets: {},
         help: `
 <div style="font-family: Arial, sans-serif;">
     <h3 style="margin-top: 0; color: #4af;">🎨 Node Functionality</h3>
@@ -229,7 +207,7 @@ Object.assign(window.DataTool_I18N.EN, {
     IMAGE: The rendered pose image batch.<br>
     MASK: The mask corresponding to the background drawn by the pose_background options.<br>
     <b>Parameters</b><br>
-    • <b>draw_body / draw_hands / draw_face / draw_feet</b>: Toggles for rendering specific body parts.<br>
+    • <b>draw_body</b> / <b>draw_hands</b> / <b>draw_face</b> / <b>draw_feet</b>: Toggles for rendering specific body parts.<br>
     • <b>connect_feet</b>: When enabled, draws lines connecting the foot points to the ankle points.<br>
     • <b>score_threshold</b>: Confidence score threshold; points below this score will not be drawn.<br>
     • <b>stick_width</b>: The line thickness for keypoint connections.<br>
@@ -239,6 +217,7 @@ Object.assign(window.DataTool_I18N.EN, {
 
     "UniversalPoseEditor": {
         title: "✏️ Universal Pose Editor",
+        widgets: {},
         help: `
 <div style="font-family: Arial, sans-serif;">
     <h3 style="margin-top: 0; color: #4af;">✏️ Node Functionality</h3>
@@ -249,11 +228,11 @@ Object.assign(window.DataTool_I18N.EN, {
     <b>Outputs</b><br>
     POSE_KEYPOINT: Outputs the keypoint data currently inside the text box.<br>
     <b>Parameters</b><br>
-    pose_json: Input the keypoint data in standard JSON format.<br>
+    • <b>pose_json</b>: Input the keypoint data in standard JSON format.<br>
     <hr style="border-color: #444;">
     <h3 style="color: #4af;">🎮 Editor Shortcuts & Controls</h3>
     • <b>View Control</b>: Use the mouse wheel to zoom, and drag with the middle mouse button to pan the canvas.<br>
-    • <b>Select Keypoints</b>: Left-click to select a single point, drag in any empty space to box-select, or hold <b>Shift</b> while clicking for multi-selection. Under multi-selection, a bounding box is drawn; drag the bounding box handles to freely scale or rotate. Drag the anchor to adjust the center of scaling/rotation, and hold <b>Shift</b> while dragging the anchor to snap.<br>
+    • <b>Select Keypoints</b>: Left-click to select a single point, drag in empty space to box-select, hold <b>Shift</b> while clicking or dragging for multi-selection, or hold <b>Alt</b> while clicking or dragging to deselect. In multi-selection mode, a bounding box is drawn; drag the handles on the bounding box to freely scale or rotate. Drag the anchor position to adjust the center of scaling/rotation, and hold <b>Shift</b> while dragging the anchor to snap.<br>
     • <b>Move Keypoints</b>: Once target points are selected, hold the left mouse button and drag to move them.<br>
     • <b>Hide Keypoints</b>: Click <b>[Right-Click]</b> on a keypoint or selected bounding box to quickly toggle visibility.<br>
     • <b>History Actions</b>: Supports <b>Ctrl+Z</b> (Undo) and <b>Ctrl+Y</b> (Redo).
