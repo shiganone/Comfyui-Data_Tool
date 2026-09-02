@@ -1406,7 +1406,7 @@ class UniversalPoseEditor(io.ComfyNode):
             if kp_data is not None:
                 try:
                     # 序列化为漂亮的 JSON 格式
-                    ui_update["keypoint_json"] = json.dumps(kp_data, indent=2)
+                    ui_update["keypoint_json"] = [json.dumps(kp_data, indent=2)]
                 except Exception as e:
                     print(f"⚠️ [Data_Tool 警告] keypoint序列化JSON失败: {e}")
 
