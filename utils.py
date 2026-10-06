@@ -9,8 +9,8 @@ import torch
 class AnyType(str):
     def __ne__(self, __value: object) -> bool:
         return False
-any_type = AnyType("IMAGE,MASK,LATENT,POSE_KEYPOINT,NLFPRED,*")
-
+#any_type = AnyType("IMAGE,MASK,LATENT,POSE_KEYPOINT,NLFPRED,*")
+any_type = AnyType("*")
 
 # ================= 🧮 通用时序切片数学引擎 =================
 def calculate_slice_indices(total_len, start_index, length, reverse_direction):

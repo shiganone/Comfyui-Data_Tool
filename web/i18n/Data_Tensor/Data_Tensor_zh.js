@@ -2,7 +2,7 @@
 
 Object.assign(window.DataTool_I18N.ZH, {
     "TensorExtractor": {
-        title: "✂️ 张量切片提取",
+        title: "✂️ 张量截取",
         widgets: {
             "slice_dim": "切片维度",
             "start_index": "起始索引",
@@ -14,7 +14,7 @@ Object.assign(window.DataTool_I18N.ZH, {
 <div style="font-family: Arial, sans-serif;">
     <h3 style="margin-top: 0; color: #4af;">✂️ 节点功能说明</h3>
     从输入张量中，选择指定维度提取出数据。<br>
-    <b>输入</b><br>data：原始纯张量数据（图像/遮罩等），支持latent直连。<br>
+    <b>输入</b><br>data：原始纯张量数据（图像/遮罩等），支持latent直连，若是latent直连noise_mask将被舍弃。<br>
     <b>输出</b><br>data：提取出的切片数据。<br>
     <b>参数</b><br>
     • <b>切片维度</b>: 切片操作发生在哪一维。<br>
@@ -25,7 +25,7 @@ Object.assign(window.DataTool_I18N.ZH, {
 </div>`
     },
     "TensorReplacer": {
-        title: "💉 张量精准替换",
+        title: "💉 张量替换",
         widgets: {
             "slice_dim": "替换维度",
             "start_index": "起始索引",
@@ -37,7 +37,7 @@ Object.assign(window.DataTool_I18N.ZH, {
     <h3 style="margin-top: 0; color: #4af;">💉 节点功能说明</h3>
     在目标张量的指定维度上，用新的张量数据块进行精准的覆盖替换。<br>
     <b>输入</b><br>
-    目标数据：被替换的原始纯张量数据，支持latent直连。<br>
+    目标数据：被替换的原始纯张量数据，支持latent直连，若是latent直连noise_mask将被舍弃。<br>
     替换数据：用来替换的新张量数据块（支持单块张量或张量列表）。<br>
     <b>输出</b><br>data：被覆盖替换后的目标数据。<br>
     <b>参数</b><br>
@@ -47,7 +47,7 @@ Object.assign(window.DataTool_I18N.ZH, {
 </div>`
     },
     "TensorFolder": {
-        title: "🗂️ 张量折叠器",
+        title: "🗂️ 张量折叠",
         widgets: {
             "target_dim": "目标维度",
             "new_length": "维度长度",
@@ -58,13 +58,31 @@ Object.assign(window.DataTool_I18N.ZH, {
 <div style="font-family: Arial, sans-serif;">
     <h3 style="margin-top: 0; color: #4af;">🗂️ 节点功能说明</h3>
     将某一维度的超长数据，按照指定的固定长度进行切割、折叠并升维。尾部无法整除的多余数据会被安全截断丢弃。<br>
-    <b>输入</b><br>data：原始纯张量数据（图像/遮罩等），支持latent直连。<br>
+    <b>输入</b><br>data：原始纯张量数据（图像/遮罩等），支持latent直连，若是latent直连noise_mask将被舍弃。<br>
     <b>输出</b><br>data：升维重排后的数据。<br>
     <b>参数</b><br>
     • <b>目标维度</b>: 要进行切分和折叠的维度索引。<br>
     • <b>维度长度</b>: 折叠升维后，内部每个子块的固定长度。（如目标维度[6]张量，维度长度3，折叠后变成[2,3]张量）<br>
     • <b>交织排列</b>: 开启为交织抓取排列，关闭为顺序硬切断（如目标维度[6]张量，维度长度3，折叠成[2,3]张量。开启时，2个长度3的维度数据分别为 0、2、4 和 1、3、5，关闭时分别为 0、1、2 和 3、4、5）。<br>
     • <b>输出为列表</b>: 开启则输出降一级的张量列表，关闭则输出升维后的多维大张量（如折叠成[2,3]张量。开启后输出2个[3]，关闭后输出[2,3]）。
+</div>`
+    },
+    "TensorCombiner": {
+        title: "🔗 张量组合",
+        widgets: {
+            "slice_dim": "组合维度"
+        },
+        slot_labels: { "data_1": "数据_1", "data": "数据" },
+        help: `
+<div style="font-family: Arial, sans-serif;">
+    <h3 style="margin-top: 0; color: #4af;">🔗 节点功能说明</h3>
+    在指定的维度上把多个张量或 Latent 组合拼接，严格校验非拼接维度的形状一致性。<br>
+    <b>输入</b><br>
+    data_1：原始纯张量数据（图像/遮罩等），支持latent直连，若是latent直连noise_mask将被舍弃。<br>
+    <b>输出</b><br>data：在选定维度拼接组合后的整块数据。<br>
+    <b>参数</b><br>
+    • <b>组合维度</b>: 拼接组合发生在哪一维。支持负数索引（如 -1 为最后一维）。<br>
+    • <b>动态端口</b>: 连入 data_1 后会自动动态扩展出 data_2、data_3... 拔掉连线自动收缩。
 </div>`
     },
 

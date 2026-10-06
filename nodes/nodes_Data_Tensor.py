@@ -5,33 +5,44 @@ import re
 import math
 
 
-# ================= ✂️ 通用张量提取切片节点 (Tensor Extractor) =================
-class TensorExtractor:
+# ================= ✂️ 通用张量提取切片节点 (Tensor Extractor - V3) =================
+class TensorExtractor(io.ComfyNode):
     @classmethod
-    def INPUT_TYPES(s):
-        return {
-            "required": {
-                "data": (any_type, {"tooltip": "连入任意类型的数据 (图片/Mask/Latent)"}),
-                "slice_dim": ("INT", {"default": 0, "min": 0, "max": 10, "step": 1, "tooltip": "切片维度"}),
-                "start_index": ("INT", {"default": 0, "min": -100000, "max": 100000, "step": 1, "tooltip": "起始索引 (支持负数，-1表示最后一个)"}),
-                "length": ("INT", {"default": 1, "min": 0, "max": 100000, "step": 1, "tooltip": "提取长度 (0代表从起始索引提取至末尾/开头)"}),
-                "reverse_direction": ("BOOLEAN", {"default": False, "tooltip": "True为向左提取"}),
-                "split_to_list": ("BOOLEAN", {"default": False, "tooltip": "True为输出张量列表，False为输出单一整块张量"}),
-            }
-        }
-    RETURN_TYPES = (any_type,)
-    RETURN_NAMES = ("data",)
-    FUNCTION = "extract"
-    CATEGORY = "Data_Tool/Data_Tensor"
+    def define_schema(cls):
+        return io.Schema(
+            node_id="TensorExtractor",
+            display_name="✂️ 张量截取 Tensor Extractor",
+            category="Data_Tool/Data_Tensor",
+            inputs=[
+                io.AnyType.Input("data", tooltip="连入任意类型的数据 (图片/Mask/Latent)"),
+                io.Int.Input("slice_dim", default=0, min=0, max=10, step=1, tooltip="切片维度"),
+                io.Int.Input("start_index", default=0, min=-100000, max=100000, step=1, tooltip="起始索引 (支持负数，-1表示最后一个)"),
+                io.Int.Input("length", default=1, min=0, max=100000, step=1, tooltip="提取长度 (0代表从起始索引提取至末尾/开头)"),
+                io.Boolean.Input("reverse_direction", default=False, tooltip="True为向左提取"),
+                io.Boolean.Input("split_to_list", default=False, tooltip="True为输出张量列表，False为输出单一整块张量"),
+            ],
+            outputs=[
+                io.AnyType.Output(display_name="data"),
+            ]
+        )
 
-    def extract(self, data, slice_dim, start_index, length, reverse_direction, split_to_list):
+    @classmethod
+    def execute(
+        cls,
+        data: any,
+        slice_dim: int = 0,
+        start_index: int = 0,
+        length: int = 1,
+        reverse_direction: bool = False,
+        split_to_list: bool = False,
+    ) -> io.NodeOutput:
         # 1. 自动剥壳 (Latent)
         is_dict = isinstance(data, dict) and "samples" in data
         tensor = data["samples"] if is_dict else data
         
         if not isinstance(tensor, torch.Tensor):
             print("TensorExtractor: 输入数据非Tensor，原样返回。")
-            return (data,)
+            return io.NodeOutput(data)
 
         # 2. 直接使用指定的维度
         dim = slice_dim
@@ -57,37 +68,49 @@ class TensorExtractor:
             if is_dict:
                 result = data.copy()
                 result["samples"] = sliced_tensor
+                # 显式抛弃遮罩，防止切片后尺寸脱节
+                result.pop("noise_mask", None)
             else:
                 result = sliced_tensor
 
-        return (result,)
+        return io.NodeOutput(result)
 
 
-# ================= 💉 通用张量精准替换节点 (Tensor Replacer) =================
-class TensorReplacer:
+# ================= 💉 通用张量精准替换节点 (Tensor Replacer - V3) =================
+class TensorReplacer(io.ComfyNode):
     @classmethod
-    def INPUT_TYPES(s):
-        return {
-            "required": {
-                "target_data": (any_type, {"tooltip": "被替换的原始数据"}),
-                "replacement_data": (any_type, {"tooltip": "用来替换的数据(支持单块或列表)"}),
-                "slice_dim": ("INT", {"default": 0, "min": -10, "max": 10, "step": 1, "tooltip": "替换发生在哪一维"}),
-                "start_index": ("INT", {"default": 0, "min": -100000, "max": 100000, "step": 1, "tooltip": "从原始数据的哪个索引开始替换 (支持负数)"}),
-                "reverse_replace": ("BOOLEAN", {"default": False, "tooltip": "True为游标向左替换"}),
-            }
-        }
-    RETURN_TYPES = (any_type,)
-    RETURN_NAMES = ("data",)
-    FUNCTION = "replace"
-    CATEGORY = "Data_Tool/Data_Tensor"
+    def define_schema(cls):
+        return io.Schema(
+            node_id="TensorReplacer",
+            display_name="💉 张量替换 Tensor Replacer",
+            category="Data_Tool/Data_Tensor",
+            inputs=[
+                io.AnyType.Input("target_data", tooltip="被替换的原始数据"),
+                io.AnyType.Input("replacement_data", tooltip="用来替换的数据(支持单块或列表)"),
+                io.Int.Input("slice_dim", default=0, min=-10, max=10, step=1, tooltip="替换发生在哪一维"),
+                io.Int.Input("start_index", default=0, min=-100000, max=100000, step=1, tooltip="从原始数据的哪个索引开始替换 (支持负数)"),
+                io.Boolean.Input("reverse_replace", default=False, tooltip="True为游标向左替换"),
+            ],
+            outputs=[
+                io.AnyType.Output(display_name="data"),
+            ]
+        )
 
-    def replace(self, target_data, replacement_data, slice_dim, start_index, reverse_replace):
+    @classmethod
+    def execute(
+        cls,
+        target_data: any,
+        replacement_data: any,
+        slice_dim: int = 0,
+        start_index: int = 0,
+        reverse_replace: bool = False,
+    ) -> io.NodeOutput:
         # 1. 目标数据剥壳与拷贝
         is_target_dict = isinstance(target_data, dict) and "samples" in target_data
         target_tensor = target_data["samples"].clone() if is_target_dict else target_data.clone()
         
         if not isinstance(target_tensor, torch.Tensor):
-            return (target_data,)
+            return io.NodeOutput(target_data)
 
         # 2. 强力防呆校验一：切片维度是否越界
         ndim_tgt = target_tensor.ndim
@@ -106,7 +129,7 @@ class TensorReplacer:
             repl_tensor = replacement_data["samples"] if (isinstance(replacement_data, dict) and "samples" in replacement_data) else replacement_data
 
         if not isinstance(repl_tensor, torch.Tensor):
-            return (target_data,)
+            return io.NodeOutput(target_data)
 
         # 4. 强力防呆校验二：总维度数校验
         if ndim_tgt != repl_tensor.ndim:
@@ -134,7 +157,7 @@ class TensorReplacer:
         actual_repl_len = end - start
         
         if actual_repl_len <= 0:
-            return (target_data,)
+            return io.NodeOutput(target_data)
 
         # 7. 动态切片赋值
         indices_tgt = [slice(None)] * target_tensor.ndim
@@ -149,44 +172,56 @@ class TensorReplacer:
         if is_target_dict:
             result = target_data.copy()
             result["samples"] = target_tensor
+            # 显式抛弃遮罩，防止维度替换后遮罩脱节失效
+            result.pop("noise_mask", None)
         else:
             result = target_tensor
 
-        return (result,)
+        return io.NodeOutput(result)
 
 
-# ================= 🗂️ 张量升维折叠节点 (Tensor Folder) =================
-class TensorFolder:
+# ================= 🗂️ 张量升维折叠节点 (Tensor Folder - V3) =================
+class TensorFolder(io.ComfyNode):
     @classmethod
-    def INPUT_TYPES(s):
-        return {
-            "required": {
-                "data": (any_type, {"tooltip": "输入张量 (Tensor/Mask/Latent均可)"}),
-                "target_dim": ("INT", {"default": 0, "min": -10, "max": 10, "step": 1, "tooltip": "要提取/折叠的目标维度 (例如 0 代表第一维)"}),
-                "new_length": ("INT", {"default": 1, "min": 1, "max": 100000, "step": 1, "tooltip": "升维后，新维度的固定长度"}),
-                "interleaved": ("BOOLEAN", {"default": True, "tooltip": "True(交织排列 0,1,2,3)；False(顺序硬切 0~19)"}),
-                "output_as_list": ("BOOLEAN", {"default": False, "tooltip": "True: 输出降一级的张量列表；False: 输出升维后的完整大张量"}),
-            }
-        }
-    RETURN_TYPES = (any_type,)
-    RETURN_NAMES = ("data",)
-    FUNCTION = "process"
-    CATEGORY = "Data_Tool/Data_Tensor"
+    def define_schema(cls):
+        return io.Schema(
+            node_id="TensorFolder",
+            display_name="🗂️ 张量折叠 Tensor Folder",
+            category="Data_Tool/Data_Tensor",
+            inputs=[
+                io.AnyType.Input("data", tooltip="输入张量 (Tensor/Mask/Latent均可)"),
+                io.Int.Input("target_dim", default=0, min=-10, max=10, step=1, tooltip="要提取/折叠的目标维度 (例如 0 代表第一维)"),
+                io.Int.Input("new_length", default=1, min=1, max=100000, step=1, tooltip="升维后，新维度的固定长度"),
+                io.Boolean.Input("interleaved", default=True, tooltip="True(交织排列 0,1,2,3)；False(顺序硬切 0~19)"),
+                io.Boolean.Input("output_as_list", default=False, tooltip="True: 输出降一级的张量列表；False: 输出升维后的完整大张量"),
+            ],
+            outputs=[
+                io.AnyType.Output(display_name="data"),
+            ]
+        )
 
-    def process(self, data, target_dim, new_length, interleaved, output_as_list):
+    @classmethod
+    def execute(
+        cls,
+        data: any,
+        target_dim: int = 0,
+        new_length: int = 1,
+        interleaved: bool = True,
+        output_as_list: bool = False,
+    ) -> io.NodeOutput:
         # 1. 自动剥壳 (Latent)
         is_dict = isinstance(data, dict) and "samples" in data
         tensor = data["samples"] if is_dict else data
 
         if not isinstance(tensor, torch.Tensor):
             print("TensorFolder: 输入数据非Tensor，原样返回。")
-            return (data,)
+            return io.NodeOutput(data)
 
         # 处理负数维度索引
         if target_dim < 0:
             target_dim += tensor.ndim
 
-        # 2. 你的核心算法：计算组数与长度
+        # 2. 核心算法：计算组数与长度
         N = tensor.shape[target_dim]
         L = new_length
         K = N // L
@@ -218,7 +253,7 @@ class TensorFolder:
             # 拆分为 K 个长度为 L 的张量列表
             tensors_list = list(torch.unbind(reshaped, dim=target_dim))
             if is_dict:
-                result =[{"samples": t} for t in tensors_list]
+                result = [{"samples": t} for t in tensors_list]
             else:
                 result = tensors_list
         else:
@@ -226,31 +261,39 @@ class TensorFolder:
             if is_dict:
                 result = data.copy()
                 result["samples"] = reshaped
+                # 升维改变了张量结构，显式抛弃遮罩
+                result.pop("noise_mask", None)
             else:
                 result = reshaped
 
-        return (result,)
+        return io.NodeOutput(result)
 
 
-# ================= 附加遮罩绘制节点 (Extra Mask Draw) =================
-class ExtraMaskDraw:
+# ================= 附加遮罩绘制节点 (Extra Mask Draw - V3) =================
+class ExtraMaskDraw(io.ComfyNode):
     @classmethod
-    def INPUT_TYPES(s):
-        return {
-            "required": {
-                "mask": ("MASK", {"tooltip": "输入的附加遮罩"}),
-                "mask_color": ("STRING", {"default": "255,255,255", "tooltip": "附加遮罩的颜色。支持 十六进制, RGB 或 十进制"}),
-            },
-            "optional": {
-                "extra_mask": ("EXTRA_MASK", {"tooltip": "串联下层附加遮罩 (后来居上)"}),
-            }
-        }
-    RETURN_TYPES = ("EXTRA_MASK",)
-    RETURN_NAMES = ("extra_mask",)
-    FUNCTION = "process"
-    CATEGORY = "Data_Tool/Data_Tensor"
+    def define_schema(cls):
+        return io.Schema(
+            node_id="ExtraMaskDraw",
+            display_name="附加遮罩绘制 Extra Mask Draw",
+            category="Data_Tool/Data_Tensor",
+            inputs=[
+                io.Mask.Input("mask", tooltip="输入的附加遮罩"),
+                io.String.Input("mask_color", default="255,255,255", tooltip="附加遮罩的颜色。支持 十六进制, RGB 或 十进制"),
+                io.Custom("EXTRA_MASK").Input("extra_mask", optional=True, tooltip="串联下层附加遮罩 (后来居上)"),
+            ],
+            outputs=[
+                io.Custom("EXTRA_MASK").Output(display_name="extra_mask"),
+            ]
+        )
 
-    def process(self, mask, mask_color, extra_mask=None):
+    @classmethod
+    def execute(
+        cls,
+        mask: torch.Tensor,
+        mask_color: str = "255,255,255",
+        extra_mask: any = None,
+    ) -> io.NodeOutput:
         rgb = parse_color(mask_color)
         new_layer = {
             "mask": mask.clone(),
@@ -261,29 +304,38 @@ class ExtraMaskDraw:
         layers = list(extra_mask) if extra_mask is not None else []
         layers.append(new_layer)
         
-        return (layers,)
+        return io.NodeOutput(layers)
 
 
-# ================= 🎨 遮罩绘制节点 (Mask Draw Color) =================
-class MaskDrawColor:
+# ================= 🎨 遮罩绘制节点 (Mask Draw Color - V3) =================
+class MaskDrawColor(io.ComfyNode):
     @classmethod
-    def INPUT_TYPES(s):
-        return {
-            "required": {
-                "mask": ("MASK", {"tooltip": "基础遮罩 (处于最底层)"}),
-                "bg_color": ("STRING", {"default": "0,0,0", "tooltip": "背景颜色。支持 十六进制, RGB 或 十进制"}),
-                "mask_color": ("STRING", {"default": "255,255,255", "tooltip": "基础遮罩颜色。支持 十六进制, RGB 或 十进制"}),
-            },
-            "optional": {
-                "extra_mask": ("EXTRA_MASK", {"tooltip": "连入附加遮罩绘制节点"}),
-                "background_image": ("IMAGE", {"tooltip": "可选：连入背景图像。若连入，将无视背景颜色参数。"})
-            }
-        }
-    RETURN_TYPES = ("IMAGE",)
-    FUNCTION = "draw"
-    CATEGORY = "Data_Tool/Data_Tensor"
+    def define_schema(cls):
+        return io.Schema(
+            node_id="MaskDrawColor",
+            display_name="🎨 遮罩绘制 Mask Draw Color",
+            category="Data_Tool/Data_Tensor",
+            inputs=[
+                io.Mask.Input("mask", tooltip="基础遮罩 (处于最底层)"),
+                io.String.Input("bg_color", default="0,0,0", tooltip="背景颜色。支持 十六进制, RGB 或 十进制"),
+                io.String.Input("mask_color", default="255,255,255", tooltip="基础遮罩颜色。支持 十六进制, RGB 或 十进制"),
+                io.Custom("EXTRA_MASK").Input("extra_mask", optional=True, tooltip="连入附加遮罩绘制节点"),
+                io.Image.Input("background_image", optional=True, tooltip="可选：连入背景图像。若连入，将无视背景颜色参数。"),
+            ],
+            outputs=[
+                io.Image.Output(display_name="IMAGE"),
+            ]
+        )
 
-    def draw(self, mask, bg_color, mask_color, extra_mask=None, background_image=None):
+    @classmethod
+    def execute(
+        cls,
+        mask: torch.Tensor,
+        bg_color: str = "0,0,0",
+        mask_color: str = "255,255,255",
+        extra_mask: any = None,
+        background_image: torch.Tensor = None,
+    ) -> io.NodeOutput:
         # 1. 基础维度获取与降维处理 (不使用 clone，节约大量内存)
         B = mask.shape[0] if mask.ndim > 2 else 1
         H, W = mask.shape[-2], mask.shape[-1]
@@ -348,7 +400,7 @@ class MaskDrawColor:
         # 最后将列表合成一个大批次张量输出
         image = torch.stack(output_images, dim=0)
 
-        return (image,)
+        return io.NodeOutput(image)
 
 
 # ================= 🧮 张量维度长度节点 (Tensor Dimension Length - V3) =================
@@ -396,19 +448,136 @@ class TensorDimensionLength(io.ComfyNode):
         return io.NodeOutput(dim_len, ui={"shape_preview": [shape_str], "text": [shape_str]})
 
 
+# ================= 🔗 通用张量维度组合节点 (Tensor Combiner - V3) =================
+class TensorCombiner(io.ComfyNode):
+    """
+    在指定的维度上把多个张量或 Latent 组合/拼接起来，严格校验非拼接维度的形状一致性。
+    """
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="TensorCombiner",
+            display_name="🔗 张量组合 Tensor Combiner",
+            category="Data_Tool/Data_Tensor",
+            inputs=[
+                io.Int.Input("slice_dim", default=0, min=-10, max=10, step=1, tooltip="组合发生在哪一维 (支持负数)"),
+                io.AnyType.Input("data_1", tooltip="连入第 1 个张量或 Latent 数据"),
+            ],
+            outputs=[
+                io.AnyType.Output(display_name="data"),
+            ]
+        )
+
+    @classmethod
+    def execute(cls, slice_dim: int = 0, **kwargs) -> io.NodeOutput:
+        # 兼容参数名：优先使用 slice_dim，若传入了 dimension 或 dim 则做平滑兼容
+        dim_param = kwargs.get("dimension", kwargs.get("dim", slice_dim))
+
+        # 提取并排序所有传入的输入端口 (兼容 data_N 与 tensor_N)
+        raw_items = []
+        valid_keys = [
+            k for k in kwargs.keys() 
+            if (k.startswith("data_") or k.startswith("tensor_")) and kwargs[k] is not None
+        ]
+        
+        def extract_order(k):
+            parts = k.split("_")
+            return int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 999
+            
+        valid_keys.sort(key=extract_order)
+
+        for k in valid_keys:
+            val = kwargs[k]
+            if val is not None:
+                raw_items.append((k, val))
+
+        if not raw_items:
+            raise ValueError("张量组合节点：未连接任何有效张量或 Latent 输入！")
+
+        # 辅助解包函数：支持纯 Tensor 以及 Latent 字典 (如 {"samples": tensor})
+        def unwrap_item(key, val):
+            is_latent = isinstance(val, dict) and "samples" in val
+            tensor = val["samples"] if is_latent else val
+            return tensor, is_latent, val if is_latent else None
+
+        tensors = []
+        is_any_latent = False
+        first_latent_dict = None
+
+        for k, v in raw_items:
+            tensor, is_lat, orig_dict = unwrap_item(k, v)
+            if is_lat:
+                is_any_latent = True
+                if first_latent_dict is None:
+                    first_latent_dict = orig_dict
+            tensors.append((k, tensor))
+
+        first_key, first_tensor = tensors[0]
+        if not isinstance(first_tensor, torch.Tensor):
+            raise ValueError(f"输入 [{first_key}] 必须为 torch.Tensor 或 Latent 字典，实际解析类型为 {type(first_tensor)}")
+
+        ndim = first_tensor.ndim
+        target_dim = dim_param if dim_param >= 0 else ndim + dim_param
+        if not (0 <= target_dim < ndim):
+            raise ValueError(f"指定的维度 {dim_param} (实际索引 {target_dim}) 超出了第 1 个张量的维度范围 (0 ~ {ndim - 1})")
+
+        first_shape = list(first_tensor.shape)
+        tensor_list = [first_tensor]
+
+        # 严格校验所有输入的类型、维度数以及非拼接维度的尺寸
+        for key, t in tensors[1:]:
+            if not isinstance(t, torch.Tensor):
+                raise ValueError(f"输入 [{key}] 必须为 torch.Tensor 或 Latent 字典，实际解析类型为 {type(t)}")
+
+            if t.ndim != ndim:
+                raise ValueError(
+                    f"张量维度数量不匹配！\n"
+                    f"基准输入 [{first_key}] 的维度数为 {ndim} (Shape: {first_shape})，\n"
+                    f"而输入 [{key}] 的维度数为 {t.ndim} (Shape: {list(t.shape)})。"
+                )
+
+            # 校验非拼接维度上的 shape 必须严格相同
+            for d in range(ndim):
+                if d != target_dim and t.shape[d] != first_shape[d]:
+                    raise ValueError(
+                        f"张量形状不匹配！在非拼接维度 {d} 上：\n"
+                        f"基准输入 [{first_key}] 形状: {first_shape}\n"
+                        f"输入 [{key}] 形状: {list(t.shape)}\n"
+                        f"除了拼接维度 {dim_param} (实际索引 {target_dim}) 外，其余所有维度的尺寸必须严格相同！"
+                    )
+            tensor_list.append(t)
+
+        out_tensor = torch.cat(tensor_list, dim=target_dim)
+
+        # 若输入包含 Latent 紫线，输出同样打包为 Latent 字典，并主动抛弃 noise_mask
+        if is_any_latent:
+            out_latent = {}
+            if first_latent_dict is not None:
+                for k, v in first_latent_dict.items():
+                    # 复制除 samples 与 noise_mask 外的元数据，丢弃 noise_mask 键
+                    if k not in {"samples", "noise_mask"}:
+                        out_latent[k] = v
+            out_latent["samples"] = out_tensor
+            return io.NodeOutput(out_latent)
+
+        return io.NodeOutput(out_tensor)
+
+
 NODE_CLASS_MAPPINGS = {
     "TensorExtractor": TensorExtractor,
     "TensorReplacer": TensorReplacer,
     "TensorFolder": TensorFolder,
+    "TensorCombiner": TensorCombiner,
     "MaskDrawColor": MaskDrawColor,
     "ExtraMaskDraw": ExtraMaskDraw,
     "TensorDimensionLength": TensorDimensionLength,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
-    "TensorExtractor": "✂️ 张量提取 Tensor Extractor",
+    "TensorExtractor": "✂️ 张量截取 Tensor Extractor",
     "TensorReplacer": "💉 张量替换 Tensor Replacer",
     "TensorFolder": "🗂️ 张量折叠 Tensor Folder",
+    "TensorCombiner": "🔗 张量组合 Tensor Combiner",
     "MaskDrawColor": "🎨 遮罩绘制 Mask Draw Color",
     "ExtraMaskDraw": "附加遮罩绘制 Extra Mask Draw",
     "TensorDimensionLength": "🧮 张量维度长度 Tensor Dimension Length",

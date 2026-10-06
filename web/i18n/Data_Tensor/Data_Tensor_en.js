@@ -8,7 +8,7 @@ Object.assign(window.DataTool_I18N.EN, {
 <div style="font-family: Arial, sans-serif;">
     <h3 style="margin-top: 0; color: #4af;">✂️ Node Functionality</h3>
     A versatile node to extract data from a specific dimension of the input tensor.<br>
-    <b>Inputs</b><br>data: Original pure tensor data (image/mask, etc.), supports direct latent connection.<br>
+    <b>Inputs</b><br>data: Original pure tensor data (image/mask, etc.), supports direct latent connection, if connected as latent, noise_mask will be discarded.<br>
     <b>Outputs</b><br>data: Extracted sliced data.<br>
     <b>Parameters</b><br>
     • <b>slice_dim</b>: The dimension on which the slice operation occurs.<br>
@@ -26,7 +26,7 @@ Object.assign(window.DataTool_I18N.EN, {
     <h3 style="margin-top: 0; color: #4af;">💉 Node Functionality</h3>
     Precisely overwrites a specific dimension of the target tensor with a new tensor data block.<br>
     <b>Inputs</b><br>
-    target_data: Original pure tensor to be replaced, supports direct latent connection.<br>
+    target_data: Original pure tensor to be replaced, supports direct latent connection, if connected as latent, noise_mask will be discarded.<br>
     replacement_data: New tensor block used for replacement (supports single tensor or list).<br>
     <b>Outputs</b><br>data: Overwritten target data.<br>
     <b>Parameters</b><br>
@@ -42,7 +42,7 @@ Object.assign(window.DataTool_I18N.EN, {
 <div style="font-family: Arial, sans-serif;">
     <h3 style="margin-top: 0; color: #4af;">🗂️ Node Functionality</h3>
     Cuts, folds, and increases the dimensionality of ultra-long data along a specified dimension. Excess tail data that cannot be evenly divided is safely truncated.<br>
-    <b>Inputs</b><br>data: Original pure tensor data (image/mask, etc.), supports direct latent connection.<br>
+    <b>Inputs</b><br>data: Original pure tensor data (image/mask, etc.), supports direct latent connection, if connected as latent, noise_mask will be discarded.<br>
     <b>Outputs</b><br>data: Reordered tensor after increasing dimensionality.<br>
     <b>Parameters</b><br>
     • <b>target_dim</b>: The dimension index to split and fold.<br>

@@ -23,19 +23,36 @@ class BatchDataExtractor:
     CATEGORY = "Data_Tool/Data_Any"
 
     def extract(self, data, start_index, length, reverse_direction):
-        # 1. 拦截 PyTorch Tensor (图片、Latent、Mask)
-        if isinstance(data, torch.Tensor):
+        # 1. 拦截 Latent 字典格式 (固定从 samples 的第 0 维度截取，并同步截取 mask)
+        if isinstance(data, dict) and "samples" in data:
+            new_data = copy.deepcopy(data)
+            samples = new_data["samples"]
+            if isinstance(samples, torch.Tensor):
+                total_len = samples.shape[0]
+                s, e = calculate_slice_indices(total_len, start_index, length, reverse_direction)
+                new_data["samples"] = samples[s:e]
+
+                # 若存在 noise_mask 键，同时根据面板选择从 noise_mask 内截取
+                if "noise_mask" in new_data and isinstance(new_data["noise_mask"], torch.Tensor):
+                    mask_tensor = new_data["noise_mask"]
+                    mask_len = mask_tensor.shape[0]
+                    ms, me = calculate_slice_indices(mask_len, start_index, length, reverse_direction)
+                    new_data["noise_mask"] = mask_tensor[ms:me]
+            return (new_data,)
+
+        # 2. 拦截 PyTorch Tensor (图片、Latent、Mask)
+        elif isinstance(data, torch.Tensor):
             total_len = data.shape[0]
             s, e = calculate_slice_indices(total_len, start_index, length, reverse_direction)
             return (data[s:e],)
             
-        # 2. 拦截 List 数组 (例如 NLF 的 3D Pose 帧列表)
+        # 3. 拦截 List 数组 (例如 NLF 的 3D Pose 帧列表)
         elif isinstance(data, list):
             total_len = len(data)
             s, e = calculate_slice_indices(total_len, start_index, length, reverse_direction)
             return (data[s:e],)
             
-        # 3. 拦截 DWPose 字典格式
+        # 4. 拦截 DWPose 字典格式
         elif isinstance(data, dict) and "poses" in data:
             new_data = copy.deepcopy(data)
             total_len = len(new_data["poses"])
@@ -43,7 +60,7 @@ class BatchDataExtractor:
             new_data["poses"] = new_data["poses"][s:e]
             return (new_data,)
             
-        # 4. 拦截 NLF 顶层字典格式
+        # 5. 拦截 NLF 顶层字典格式
         elif isinstance(data, dict) and "joints3d_nonparam" in data:
             new_data = copy.deepcopy(data)
             tensor_list = new_data["joints3d_nonparam"][0]

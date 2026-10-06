@@ -274,42 +274,72 @@ app.registerExtension({
         }
 
         // ================= 【三点五】 组合节点：动态端口无限增加 =================
-        if (nodeData.name === "BatchDataCombiner") {
-            const onConnectionsChange = nodeType.prototype.onConnectionsChange;
-            nodeType.prototype.onConnectionsChange = function (type, index, connected, link_info) {
-                if (onConnectionsChange) onConnectionsChange.apply(this, arguments);
+        if (nodeData.name === "BatchDataCombiner" || nodeData.name === "TensorCombiner") {
+            function manageDynamicDataInputs(node) {
+                if (!node || !node.inputs) return;
 
-                // 1代表输入端口 (type === 1)。只在输入端口连线断开时触发逻辑
-                if (type !== 1) return;
+                // 1. 严格只筛选以 data_ 开头的动态输入插槽，防止干扰 slice_dim 等非动态参数插槽
+                let dataInputs = node.inputs.filter(input => input.name && input.name.startsWith("data_"));
 
-                // 统计当前有多少个未连线的空端口
-                let emptyCount = 0;
-                for (let i = 0; i < this.inputs.length; i++) {
-                    if (!this.inputs[i].link) emptyCount++;
+                // 2. 若没有任何 data_ 插槽，默认添加 data_1
+                if (dataInputs.length === 0) {
+                    node.addInput("data_1", "*");
+                    dataInputs = node.inputs.filter(input => input.name && input.name.startsWith("data_"));
                 }
 
-                // 情况A：没有空端口了，马上生出一个新的
-                if (emptyCount === 0) {
-                    this.addInput("data_" + (this.inputs.length + 1), "*");
-                }
-                // 情况B：有多于1个空端口（用户拔掉了某根线），从末尾开始删除，直到只剩1个空端口
-                else if (emptyCount > 1) {
-                    for (let i = this.inputs.length - 1; i >= 0; i--) {
-                        if (!this.inputs[i].link) {
-                            this.removeInput(i);
-                            emptyCount--;
-                            if (emptyCount === 1) break;
+                // 3. 移除末尾多余未连接的插槽（保留最多一个未连接插槽）
+                while (dataInputs.length > 1) {
+                    const lastInput = dataInputs[dataInputs.length - 1];
+                    const prevInput = dataInputs[dataInputs.length - 2];
+
+                    if (lastInput.link === null && prevInput.link === null) {
+                        const indexInNode = node.inputs.indexOf(lastInput);
+                        if (indexInNode !== -1) {
+                            node.removeInput(indexInNode);
                         }
-                    }
-                    // 重新对剩下的所有端口进行排序命名 (data_1, data_2...)，防止中间拔线导致断层
-                    for (let i = 0; i < this.inputs.length; i++) {
-                        this.inputs[i].name = "data_" + (i + 1);
+                        dataInputs.pop();
+                    } else {
+                        break;
                     }
                 }
 
-                const minSize = this.computeSize();
-                this.setSize([this.size[0], minSize[1]]);
-            };
+                // 4. 若最后一个 data_ 插槽已被连线，自动追加一个新的 data_N 插槽
+                const lastInput = dataInputs[dataInputs.length - 1];
+                if (lastInput && lastInput.link !== null && lastInput.link !== undefined) {
+                    const nextIndex = dataInputs.length + 1;
+                    node.addInput(`data_${nextIndex}`, "*");
+                }
+
+                // 5. 规范统一重新命名为 data_1, data_2, ...（仅处理以 data_ 开头的端口）
+                let currentIdx = 1;
+                for (let i = 0; i < node.inputs.length; i++) {
+                    if (node.inputs[i].name && node.inputs[i].name.startsWith("data_")) {
+                        node.inputs[i].name = `data_${currentIdx}`;
+                        currentIdx++;
+                    }
+                }
+
+                const minSize = node.computeSize();
+                node.setSize([Math.max(node.size[0], minSize[0]), Math.max(node.size[1], minSize[1])]);
+                node.graph?.setDirtyCanvas(true, true);
+            }
+
+            chainCallback(nodeType.prototype, "onNodeCreated", function () {
+                const node = this;
+                chainCallback(node, "onConnectionsChange", function () {
+                    manageDynamicDataInputs(node);
+                });
+                setTimeout(() => {
+                    manageDynamicDataInputs(node);
+                }, 20);
+            });
+
+            chainCallback(nodeType.prototype, "onConfigure", function () {
+                const node = this;
+                setTimeout(() => {
+                    manageDynamicDataInputs(node);
+                }, 20);
+            });
         }
 
         // ================= 【三点六】 张量维度长度节点：强化通配符端口与纯前端形状预览文本框 =================
