@@ -563,11 +563,77 @@ class TensorCombiner(io.ComfyNode):
         return io.NodeOutput(out_tensor)
 
 
+# ================= 🔁 张量复制节点 (Tensor Repeater) =================
+class TensorRepeater(io.ComfyNode):
+    """
+    在指定的维度上把输入的张量进行复制并拼接。
+    支持图像、遮罩、Latent等数据。若输入为 Latent 紫线，自动解包 samples 处理并主动抛弃 noise_mask 键。
+    如果 repeats 为 0，则返回空张量（目标维度长度为 0），连线不会报错中断，后续节点拼接或批处理时无缝忽略。
+    """
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="TensorRepeater",
+            display_name="🔁 张量复制 Tensor Repeater",
+            category="Data_Tool/Data_Tensor",
+            inputs=[
+                io.AnyType.Input("data", tooltip="输入张量 (Tensor/Mask/Latent均可)"),
+                io.Int.Input("repeat_dim", default=0, min=-10, max=10, step=1, tooltip="要复制拼接的目标维度轴 (支持负数索引，如 -1 为最后一维)"),
+                io.Int.Input("repeats", default=2, min=0, max=10000, step=1, tooltip="复制数量。为 0 时输出空张量 (目标维度长度为0)"),
+            ],
+            outputs=[
+                io.AnyType.Output(display_name="data"),
+            ]
+        )
+
+    @classmethod
+    def execute(
+        cls,
+        data: any,
+        repeat_dim: int = 0,
+        repeats: int = 2,
+    ) -> io.NodeOutput:
+        if repeats < 0:
+            raise ValueError(f"复制数量 repeats 不能为负数，当前值为 {repeats}")
+
+        is_latent = isinstance(data, dict) and "samples" in data
+        target_tensor = data["samples"] if is_latent else data
+
+        if not isinstance(target_tensor, torch.Tensor):
+            raise ValueError(f"输入数据必须为 torch.Tensor 或 Latent 字典，但接收到了 {type(target_tensor)}")
+
+        ndim = target_tensor.ndim
+        target_dim = repeat_dim if repeat_dim >= 0 else ndim + repeat_dim
+        if not (0 <= target_dim < ndim):
+            raise ValueError(f"指定的维度 {repeat_dim} 超出了张量维度范围 (0 ~ {ndim - 1})")
+
+        if repeats == 0:
+            # 构造目标维度长度为 0 的空张量（保留原始设备、数据类型及其他维度尺寸）
+            # 例如 [1, 1024, 768] 在 dim=0 变为 [0, 1024, 768]，torch.cat 拼接时会自动忽略该空张量
+            empty_shape = list(target_tensor.shape)
+            empty_shape[target_dim] = 0
+            out_tensor = torch.empty(empty_shape, dtype=target_tensor.dtype, device=target_tensor.device)
+        else:
+            # 在指定的维度上复制该张量 repeats 次并拼接
+            out_tensor = torch.cat([target_tensor] * repeats, dim=target_dim)
+
+        if is_latent:
+            out_latent = {}
+            for k, v in data.items():
+                if k not in {"samples", "noise_mask"}:
+                    out_latent[k] = v
+            out_latent["samples"] = out_tensor
+            return io.NodeOutput(out_latent)
+
+        return io.NodeOutput(out_tensor)
+
+
 NODE_CLASS_MAPPINGS = {
     "TensorExtractor": TensorExtractor,
     "TensorReplacer": TensorReplacer,
     "TensorFolder": TensorFolder,
     "TensorCombiner": TensorCombiner,
+    "TensorRepeater": TensorRepeater,
     "MaskDrawColor": MaskDrawColor,
     "ExtraMaskDraw": ExtraMaskDraw,
     "TensorDimensionLength": TensorDimensionLength,
@@ -578,6 +644,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "TensorReplacer": "💉 张量替换 Tensor Replacer",
     "TensorFolder": "🗂️ 张量折叠 Tensor Folder",
     "TensorCombiner": "🔗 张量组合 Tensor Combiner",
+    "TensorRepeater": "🔁 张量复制 Tensor Repeater",
     "MaskDrawColor": "🎨 遮罩绘制 Mask Draw Color",
     "ExtraMaskDraw": "附加遮罩绘制 Extra Mask Draw",
     "TensorDimensionLength": "🧮 张量维度长度 Tensor Dimension Length",

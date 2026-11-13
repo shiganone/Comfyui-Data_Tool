@@ -51,6 +51,21 @@ Object.assign(window.DataTool_I18N.EN, {
     • <b>output_as_list</b>: Enable to output a downgraded list of tensors, disable to output a single multi-dimensional large tensor (e.g., folding into [2,3]. Enabled -> two [3]s; Disabled -> one [2,3]).
 </div>`
     },
+    "TensorCombiner": {
+        title: "🔗 Tensor Combiner",
+        widgets: {},
+        help: `
+<div style="font-family: Arial, sans-serif;">
+    <h3 style="margin-top: 0; color: #4af;">🔗 Node Functionality</h3>
+    Combines/concatenates multiple tensors or Latents along a specified dimension, strictly verifying shape consistency across non-combining dimensions.<br>
+    <b>Inputs</b><br>
+    data_1: Original pure tensor data (image/mask, etc.), supports direct latent connection, if connected as latent, noise_mask will be discarded.<br>
+    <b>Outputs</b><br>data: Merged tensor block after concatenation along the specified dimension.<br>
+    <b>Parameters</b><br>
+    • <b>slice_dim</b>: The dimension along which concatenation occurs. Supports negative indices (e.g., -1 for the last dimension).<br>
+    • <b>dynamic ports</b>: Connecting data_1 automatically creates data_2, data_3... Unplugging automatically shrinks ports.
+</div>`
+    },
 
     "ExtraMaskDraw": {
         title: "Extra Mask Draw",
@@ -94,9 +109,25 @@ Object.assign(window.DataTool_I18N.EN, {
     Gets the specific length of the input tensor along a specified dimension, and previews the full tensor shape structure in real-time.<br>
     <b>Inputs</b><br>data: Tensor data to query dimension length (images, masks, latents, etc.).<br>
     <b>Outputs</b><br>len: Integer length corresponding to the specified dimension.<br>
-    <b>Parameters</b><br>
-    • <b>dim</b>: Dimension index to get length for (e.g., 0 for the 1st dimension, supports negative indices such as -1 for the last dimension).<br>
+    <b>Parameters</b><br>    • <b>dim</b>: Dimension index to get length for (e.g., 0 for the 1st dimension, supports negative indices such as -1 for the last dimension).<br>
     • <b>shape_preview</b>: After running the node, automatically displays the complete dimension shape list of the input tensor here.
+</div>`
+    },
+
+    "TensorRepeater": {
+        title: "🔁 Tensor Repeater",
+        widgets: {},
+        help: `
+<div style="font-family: Arial, sans-serif;">
+    <h3 style="margin-top: 0; color: #4af;">🔁 Node Functionality</h3>
+    Repeats and concatenates the input tensor along the specified dimension axis.<br>
+    <b>Inputs</b><br>
+    data: Tensor data to repeat (images, masks, etc.). Supports Latent connections directly. If a Latent is connected, samples will be processed and noise_mask will be dropped.<br>
+    <b>Outputs</b><br>
+    data: The repeated tensor or Latent.<br>
+    <b>Parameters</b><br>
+    • <b>repeat_dim</b>: Target dimension axis to repeat along (e.g., 0 for the 1st dimension, supports negative indices like -1 for the last dimension).<br>
+    • <b>repeats</b>: Number of times to repeat. When set to 0, outputs an empty tensor (length 0 along the target dimension) without interrupting workflow execution.
 </div>`
     },
 });

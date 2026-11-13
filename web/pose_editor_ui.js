@@ -66,10 +66,12 @@ window.DataTool.openUniversalPoseEditor = function (node, poseData) {
     const modal = document.createElement("div");
     Object.assign(modal.style, {
         position: "fixed", top: "0", left: "0", width: "100vw", height: "100vh",
-        background: "rgba(0,0,0,0.85)", zIndex: "9999", display: "flex",
+        background: "rgba(0, 0, 0, 0.7)", zIndex: "9999", display: "flex",
         justifyContent: "center", alignItems: "center", fontFamily: "sans-serif",
         color: "#ddd", fontSize: "14px"
     });
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("aria-modal", "true");
 
     // 选项字典生成器 (值保留中文逻辑供底层计算，但显示使用 T() 翻译)
     const modeOptions = ["自适应", "拉伸", "裁切", "保持", "对齐高度", "对齐宽度"];
@@ -153,7 +155,7 @@ window.DataTool.openUniversalPoseEditor = function (node, poseData) {
                 background: rgba(76, 175, 80, 0.25) !important;
             }
         </style>
-        <div id="dt-pose-editor-modal" style="width: 90%; height: 92%; background: #222; border-radius: 8px; display: flex; flex-direction: row; overflow: hidden; box-shadow: 0 10px 30px rgba(0,0,0,0.6);">
+        <div id="dt-pose-editor-modal" style="width: 92%; height: 92%; background: #222; border-radius: 8px; display: flex; flex-direction: row; overflow: hidden; box-shadow: 0 10px 30px rgba(0,0,0,0.6);">
             
             <div id="dt-left-panel" style="width: ${state.ui.left_panel_width || PANEL_CONFIG.DEFAULT_WIDTH}px; min-width: ${PANEL_CONFIG.MIN_WIDTH}px; max-width: ${PANEL_CONFIG.MAX_WIDTH}px; height: 100%; background: #2a2a2a; display: block; overflow-y: auto; overflow-x: hidden;">
                 
@@ -1016,6 +1018,7 @@ window.DataTool.openUniversalPoseEditor = function (node, poseData) {
 
     // 底部/顶部通用取消按钮
     document.getElementById("dt-btn-cancel").onclick = () => {
+        if (typeof modal._cleanup === "function") modal._cleanup();
         modal.remove();
     };
 
@@ -1654,11 +1657,6 @@ function initEditorEngine(node, poseData, state, updateStateCallback, modalConta
     saveHistory(); // 保存初始状态
 
     const undoHandler = (e) => {
-        // 防内存泄漏：如果弹窗被关闭，自动解绑全局事件
-        if (!document.getElementById("dt-pose-editor-modal")) {
-            document.removeEventListener("keydown", undoHandler);
-            return;
-        }
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
             e.preventDefault();
             if (poseHistory.length > 1) {
@@ -1701,6 +1699,11 @@ function initEditorEngine(node, poseData, state, updateStateCallback, modalConta
         }
     };
     document.addEventListener("keydown", undoHandler);
+    if (modalContainer) {
+        modalContainer._cleanup = () => {
+            document.removeEventListener("keydown", undoHandler);
+        };
+    }
 
     // 🔥 第三阶段交互状态引擎变量
     let selSet = new Set();

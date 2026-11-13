@@ -298,7 +298,8 @@ class LoadMaskBinTensor:
         comp_algo = payload["compression"]
         shape = payload["shape"]
         dtype_str = payload["dtype"].replace("torch.", "")
-        if dtype_str == "bool": dtype_str = "bool_"
+        if dtype_str in ["bool", "bool_", "bool8"]:
+            dtype_str = "bool"
 
         def decompress_chunk(c_data, algo):
             if algo in ["blosc_zstd", "blosc"]:
@@ -655,7 +656,8 @@ class LoadLatentBinTensor:
         for k, v in payload.get("other_keys", {}).items():
             if isinstance(v, dict) and v.get("__is_tensor"):
                 sub_dtype = v["dtype"].replace("torch.", "")
-                if sub_dtype == "bool": sub_dtype = "bool_"
+                if sub_dtype in ["bool", "bool_", "bool8"]:
+                    sub_dtype = "bool"
                 arr = np.frombuffer(v["data"], dtype=np.dtype(sub_dtype)).copy()
                 arr = arr.reshape(v["shape"])
                 latent_out[k] = torch.from_numpy(arr)

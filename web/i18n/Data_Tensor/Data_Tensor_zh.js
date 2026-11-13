@@ -146,4 +146,25 @@ Object.assign(window.DataTool_I18N.ZH, {
     • <b>张量形状</b>: 运行节点后，在此处自动显示输入张量的完整维度形状列表。
 </div>`
     },
+
+    "TensorRepeater": {
+        title: "🔁 张量复制",
+        widgets: {
+            "repeat_dim": "复制维度",
+            "repeats": "复制数量"
+        },
+        slot_labels: { "data": "数据" },
+        help: `
+<div style="font-family: Arial, sans-serif;">
+    <h3 style="margin-top: 0; color: #4af;">🔁 节点功能说明</h3>
+    在指定的维度轴上将输入的张量进行复制并拼接。<br>
+    <b>输入</b><br>
+    数据：要复制的张量数据（图像/遮罩等），支持 Latent 紫线直连。若为 Latent 直连，将自动从 samples 提取数据处理，并丢弃 noise_mask 噪波遮罩。<br>
+    <b>输出</b><br>
+    数据：复制并拼接后的张量或 Latent。<br>
+    <b>参数</b><br>
+    • <b>复制维度</b>: 要复制拼接的目标维度轴（如 0 为第 1 维，支持负数索引，如 -1 为最后一维）。<br>
+    • <b>复制数量</b>: 沿指定维度重复复制的次数。设置为 0 时输出空张量（目标维度长度为 0），不会报错中断，后续节点在进行拼接或批处理时可无缝忽略。
+</div>`
+    },
 });
