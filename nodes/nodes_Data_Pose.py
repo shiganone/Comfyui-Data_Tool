@@ -1,10 +1,15 @@
-﻿import copy
+import copy
 import numpy as np
 import torch
 import math
 import re
 import colorsys
 from comfy_api.latest import io
+
+try:
+    from server import PromptServer
+except Exception:
+    PromptServer = None
 
 try:
     import cv2
@@ -1315,8 +1320,18 @@ class UniversalPoseEditor(io.ComfyNode):
             ],
             outputs=[
                 io.Custom("POSE_KEYPOINT").Output(display_name="POSE_KEYPOINT"),
-            ]
+            ],
+            hidden=[
+                io.Hidden.unique_id,
+            ],
         )
+
+    @classmethod
+    def IS_CHANGED(cls, pose_json: str = "", background_image=None, keypoint=None):
+        # 仅当由前端按钮携带一次性动作令牌时打破缓存，常规工作流保持正常缓存语义
+        if isinstance(pose_json, str) and "#__DATA_TOOL_ACTION__:" in pose_json:
+            return float("NaN")
+        return pose_json if isinstance(pose_json, str) else ""
 
     @classmethod
     def execute(
@@ -1331,17 +1346,36 @@ class UniversalPoseEditor(io.ComfyNode):
         import numpy as np
         import folder_paths
         from PIL import Image
-        
+
+        # 0. 解析一次性按钮动作令牌（严格隔离三种运行模式）
+        raw_pose_str = pose_json if isinstance(pose_json, str) else ""
+        action_mode = None      # None(常规运行) | "KEYPOINT" | "BACKGROUND"
+        action_req_id = None
+        action_marker = "#__DATA_TOOL_ACTION__:"
+        if action_marker in raw_pose_str:
+            before_marker, after_marker = raw_pose_str.rsplit(action_marker, 1)
+            if before_marker.endswith("\n"):
+                before_marker = before_marker[:-1]
+            clean_pose_str = before_marker
+            action_parts = after_marker.strip().split(":", 1)
+            if action_parts:
+                parsed_mode = action_parts[0].strip().upper()
+                if parsed_mode in ("KEYPOINT", "BACKGROUND"):
+                    action_mode = parsed_mode
+                    action_req_id = action_parts[1].strip() if len(action_parts) > 1 and action_parts[1].strip() else "1"
+        else:
+            clean_pose_str = raw_pose_str
+
         # 标准的默认空白画布结构，用于发生异常时进行软回退
         default_data = {"canvas_width": 512, "canvas_height": 512, "people": []}
 
-        # 1. 软拦截：非法的 JSON 字符串
+        # 1. 软拦截：非法的 JSON 字符串（始终只解析节点文本框自身的 JSON）
         try:
-            if not pose_json or not pose_json.strip():
+            if not clean_pose_str or not clean_pose_str.strip():
                 data = default_data
             else:
-                data = json.loads(pose_json)
-        except json.JSONDecodeError as e:
+                data = json.loads(clean_pose_str)
+        except json.JSONDecodeError:
             print(f"\n⚠️ [Data_Tool 警告] Pose编辑器: 文本框内容不是合法JSON。已静默回退为空白画布。")
             data = default_data
 
@@ -1353,19 +1387,58 @@ class UniversalPoseEditor(io.ComfyNode):
                 data = data[0]
             else:
                 data = default_data
-        
+
         # 3. 软拦截：损坏的骨架字典
         if not isinstance(data, dict) or "people" not in data:
             print(f"\n⚠️ [Data_Tool 警告] Pose编辑器: 骨架结构损坏。已静默回退为空白画布。")
             data = default_data
 
-        # ================= 底图张量跨端转换逻辑 (支持批次与多图序列) =================
+        result_data = [data]
+
+        # ================= 模式三：常规工作流运行（严格锁定，只输出文本框内容） =================
+        if action_mode is None:
+            return io.NodeOutput(result_data)
+
+        node_unique_id = getattr(getattr(cls, "hidden", None), "unique_id", None)
         ui_update = {}
+
+        # ================= 模式一：主动点击“🔄 更新关键点”（只拉取关键点，不生成底图） =================
+        if action_mode == "KEYPOINT":
+            kp_data = None
+            if isinstance(keypoint, list):
+                if len(keypoint) >= 1 and isinstance(keypoint[0], dict):
+                    kp_data = keypoint[0]
+            elif isinstance(keypoint, dict) and "people" in keypoint:
+                kp_data = keypoint
+
+            keypoint_json_str = None
+            if kp_data is not None:
+                try:
+                    keypoint_json_str = json.dumps(kp_data, indent=2, ensure_ascii=False)
+                    ui_update["keypoint_json"] = [keypoint_json_str]
+                except Exception as e:
+                    print(f"⚠️ [Data_Tool 警告] keypoint序列化JSON失败: {e}")
+
+            if PromptServer is not None and hasattr(PromptServer, "instance") and PromptServer.instance is not None:
+                try:
+                    PromptServer.instance.send_sync("data_tool_pose_editor_update", {
+                        "node_id": str(node_unique_id) if node_unique_id is not None else None,
+                        "request_id": action_req_id,
+                        "mode": "KEYPOINT",
+                        "has_data": keypoint_json_str is not None,
+                        "keypoint_json": keypoint_json_str,
+                    })
+                except Exception as e:
+                    print(f"[UniversalPoseEditor] WebSocket 关键点推送失败: {e}")
+
+            if ui_update:
+                return io.NodeOutput(result_data, ui=ui_update)
+            return io.NodeOutput(result_data)
+
+        # ================= 模式二：主动点击“加载背景底图”（只保存并推送底图，不触碰关键点） =================
+        bg_list = []
         if background_image is not None:
             temp_dir = folder_paths.get_temp_directory()
-            bg_list = []
-            
-            # 统一提取张量列表 (解包 Batch 维度)
             tensor_list = []
             if isinstance(background_image, (list, tuple)):
                 for item in background_image:
@@ -1381,7 +1454,7 @@ class UniversalPoseEditor(io.ComfyNode):
                         tensor_list.append(background_image[b])
                 elif background_image.ndim == 3:
                     tensor_list.append(background_image)
-            
+
             for idx, img_tensor in enumerate(tensor_list):
                 img_np = (img_tensor.cpu().numpy() * 255.0).clip(0, 255).astype(np.uint8)
                 pil_img = Image.fromarray(img_np)
@@ -1389,33 +1462,25 @@ class UniversalPoseEditor(io.ComfyNode):
                 file_path = os.path.join(temp_dir, filename)
                 pil_img.save(file_path)
                 bg_list.append({"filename": filename, "subfolder": "", "type": "temp"})
-            
+
             if bg_list:
                 ui_update["background_image"] = bg_list
 
-        # ================= 输入 keypoint 覆盖文本框逻辑 =================
-        if keypoint is not None:
-            # keypoint 数据可能是单个 dict (含 people) 或者 list 的 dict
-            kp_data = None
-            if isinstance(keypoint, list):
-                if len(keypoint) >= 1:
-                    kp_data = keypoint[0]
-            elif isinstance(keypoint, dict) and "people" in keypoint:
-                kp_data = keypoint
-            
-            if kp_data is not None:
-                try:
-                    # 序列化为漂亮的 JSON 格式
-                    ui_update["keypoint_json"] = [json.dumps(kp_data, indent=2)]
-                except Exception as e:
-                    print(f"⚠️ [Data_Tool 警告] keypoint序列化JSON失败: {e}")
+        if PromptServer is not None and hasattr(PromptServer, "instance") and PromptServer.instance is not None:
+            try:
+                PromptServer.instance.send_sync("data_tool_pose_editor_update", {
+                    "node_id": str(node_unique_id) if node_unique_id is not None else None,
+                    "request_id": action_req_id,
+                    "mode": "BACKGROUND",
+                    "has_data": len(bg_list) > 0,
+                    "background_image": bg_list,
+                })
+            except Exception as e:
+                print(f"[UniversalPoseEditor] WebSocket 背景图推送失败: {e}")
 
-        result_data = [data]
-        
         if ui_update:
             return io.NodeOutput(result_data, ui=ui_update)
-        else:
-            return io.NodeOutput(result_data)
+        return io.NodeOutput(result_data)
 
 
 NODE_CLASS_MAPPINGS = {

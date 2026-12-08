@@ -1,4 +1,4 @@
-﻿window.DataTool_I18N = window.DataTool_I18N || { ZH: {}, EN: {} };
+window.DataTool_I18N = window.DataTool_I18N || { ZH: {}, EN: {} };
 
 Object.assign(window.DataTool_I18N.EN, {
     "RescaleKeypoints": {
@@ -223,7 +223,7 @@ Object.assign(window.DataTool_I18N.EN, {
     <h3 style="margin-top: 0; color: #4af;">✏️ Node Functionality</h3>
     A universal 2D keypoint pose editor.<br>
     <b>Inputs</b><br>
-    background_image (Optional): Clicking the [Load BG] button inside the editor will extract this image to use as a reference background.<br>
+    background_image (Optional): Clicking the [Load BG] button inside the editor will extract this image to use as a reference background, supporting image lists or batched multi-image inputs.<br>
     keypoint (Optional): Clicking the [Update Keypoints] button will retrieve this keypoint data and overwrite the text box.<br>
     <b>Outputs</b><br>
     POSE_KEYPOINT: Outputs the keypoint data currently inside the text box.<br>

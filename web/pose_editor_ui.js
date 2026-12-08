@@ -1,6 +1,9 @@
-﻿// =========================================================================
-// ✏️ 通用型 Pose 编辑器 - 核心弹窗渲染与状态总线引擎
 // =========================================================================
+// ✏️ 通用型 Pose 编辑器 - 节点逻辑、通信调度与弹窗引擎
+// =========================================================================
+
+import { app } from "../../scripts/app.js";
+import { api } from "../../scripts/api.js";
 
 // 🔥 懒加载安全翻译机：免疫任何由于 ComfyUI 文件加载顺序导致找不到变量的错误
 const T = (text) => window.DataTool_I18N_UI && window.DataTool_I18N_UI.T ? window.DataTool_I18N_UI.T(text) : text;
@@ -949,8 +952,10 @@ window.DataTool.openUniversalPoseEditor = function (node, poseData) {
         let opVal = parseFloat(document.getElementById("dt-b-op-num").value);
         state.bg.opacity = isNaN(opVal) ? 0.5 : opVal;
 
-        state.bg.w = parseInt(document.getElementById("dt-b-w").value) || 512;
-        state.bg.h = parseInt(document.getElementById("dt-b-h").value) || 512;
+        const bwVal = parseInt(document.getElementById("dt-b-w").value);
+        const bhVal = parseInt(document.getElementById("dt-b-h").value);
+        state.bg.w = isNaN(bwVal) ? 512 : bwVal;
+        state.bg.h = isNaN(bhVal) ? 512 : bhVal;
         state.bg.x = parseInt(document.getElementById("dt-b-x").value) || 0;
         state.bg.y = parseInt(document.getElementById("dt-b-y").value) || 0;
         state.bg.auto_mode = document.getElementById("dt-b-auto-mode").value;
@@ -5786,129 +5791,108 @@ function initEditorEngine(node, poseData, state, updateStateCallback, modalConta
         drawCanvas();
     };
 
-    // 8. 事件绑定：加载底图 (🔥 支持单图、批次与序列多图层加载)
+    // 8. 事件绑定：加载底图 (🔥 支持单图、批次与序列多图层加载，统一复用节点前端通信引擎)
     document.getElementById("dt-b-load").onclick = async () => {
         const btn = document.getElementById("dt-b-load");
-        btn.innerText = T("获取中..."); btn.disabled = true;
+        if (!btn || btn.disabled) return;
+        btn.innerText = T("获取中...");
+        btn.disabled = true;
+        const getUrl = (path) => window.location.pathname.replace(/\/$/, '') + path;
 
-        try {
-            const { api } = await import("../../scripts/api.js");
-            const getUrl = (path) => window.location.pathname.replace(/\/$/, '') + path;
-            const p = await app.graphToPrompt();
-            const prompt = p.output;
-
-            // 顺藤摸瓜：仅保留当前节点及其祖先节点
-            const keep_ids = new Set();
-            function trace(id) {
-                if (keep_ids.has(id)) return;
-                keep_ids.add(id);
-                const n = prompt[id];
-                if (n && n.inputs) {
-                    for (let k in n.inputs) {
-                        let v = n.inputs[k];
-                        if (Array.isArray(v) && v.length >= 1) trace(String(v[0]));
+        const resetLoadBtn = (labelText, delayMs = 0) => {
+            const curBtn = document.getElementById("dt-b-load");
+            if (!curBtn) return;
+            if (delayMs > 0) {
+                curBtn.innerText = labelText;
+                setTimeout(() => {
+                    const delayedBtn = document.getElementById("dt-b-load");
+                    if (delayedBtn) {
+                        delayedBtn.innerText = T("加载背景底图");
+                        delayedBtn.disabled = false;
                     }
-                }
+                }, delayMs);
+            } else {
+                curBtn.innerText = labelText || T("加载背景底图");
+                curBtn.disabled = false;
             }
-            trace(String(node.id));
-            for (let k in prompt) { if (!keep_ids.has(k)) delete prompt[k]; }
+        };
 
-            const processImages = async (imgList) => {
-                if (!Array.isArray(imgList)) imgList = [imgList];
-                const cleanList = imgList.filter(Boolean);
-                if (cleanList.length === 0) {
-                    btn.innerText = T("未连图或失败");
-                    setTimeout(() => { btn.innerText = T("加载背景底图"); btn.disabled = false; }, 2000);
-                    return;
-                }
+        const processImages = async (imgList) => {
+            if (!Array.isArray(imgList)) imgList = [imgList];
+            const cleanList = imgList.filter(Boolean);
+            if (cleanList.length === 0) {
+                resetLoadBtn(T("未连图或失败"), 2000);
+                return;
+            }
 
-                const loadPromises = cleanList.map((imgItem, idx) => {
-                    const filename = typeof imgItem === 'string' ? imgItem : imgItem.filename;
-                    return new Promise((resolve) => {
-                        const imgObj = new Image();
-                        imgObj.onload = () => {
-                            const mat = calcMatrix(state.zoom.w, state.zoom.h, imgObj.naturalWidth, imgObj.naturalHeight, "自适应", "居中");
-                            resolve({
-                                id: `layer_${Date.now()}_${idx}`,
-                                filename: filename,
-                                name: `${T("图")}${idx + 1}`,
-                                imgObject: imgObj,
-                                visible: true,
-                                opacity: 1.0,
-                                w: Math.round(imgObj.naturalWidth * mat.sx),
-                                h: Math.round(imgObj.naturalHeight * mat.sy),
-                                x: Math.round(mat.ax),
-                                y: Math.round(mat.ay),
-                                auto_mode: "自适应",
-                                auto_align: "居中"
-                            });
-                        };
-                        imgObj.onerror = () => resolve(null);
-                        imgObj.src = getUrl(`/view?filename=${encodeURIComponent(filename)}&type=temp&t=${Date.now()}`);
-                    });
+            const existingCount = Array.isArray(state.bg_layers) ? state.bg_layers.length : 0;
+            const loadPromises = cleanList.map((imgItem, idx) => {
+                const filename = typeof imgItem === 'string' ? imgItem : imgItem.filename;
+                const rawType = (typeof imgItem === 'object' && imgItem.type) ? imgItem.type : 'temp';
+                const rawSub = (typeof imgItem === 'object' && imgItem.subfolder) ? imgItem.subfolder : '';
+                const imgType = encodeURIComponent(rawType);
+                const subfolder = rawSub ? `&subfolder=${encodeURIComponent(rawSub)}` : '';
+                return new Promise((resolve) => {
+                    const imgObj = new Image();
+                    imgObj.onload = () => {
+                        const mat = calcMatrix(state.zoom.w, state.zoom.h, imgObj.naturalWidth, imgObj.naturalHeight, "自适应", "居中");
+                        resolve({
+                            id: `layer_${Date.now()}_${existingCount + idx}`,
+                            filename: filename,
+                            filetype: rawType,
+                            subfolder: rawSub,
+                            name: `${T("图")}${existingCount + idx + 1}`,
+                            imgObject: imgObj,
+                            visible: true,
+                            opacity: 1.0,
+                            w: Math.round(imgObj.naturalWidth * mat.sx),
+                            h: Math.round(imgObj.naturalHeight * mat.sy),
+                            x: Math.round(mat.ax),
+                            y: Math.round(mat.ay),
+                            auto_mode: "自适应",
+                            auto_align: "居中"
+                        });
+                    };
+                    imgObj.onerror = () => resolve(null);
+                    imgObj.src = getUrl(`/view?filename=${encodeURIComponent(filename)}&type=${imgType}${subfolder}&t=${Date.now()}`);
                 });
-
-                const loaded = (await Promise.all(loadPromises)).filter(Boolean);
-                if (loaded.length > 0) {
-                    state.bg_layers = loaded;
-                    state.active_bg_layer_idx = 0;
-                    node.properties.bg_image_paths = loaded.map(l => l.filename);
-                    node.properties.bg_image_path = loaded[0].filename;
-                    bgImgObject = loaded[0].imgObject;
-
-                    renderLayerList();
-                    syncActiveLayerToUI();
-                    drawCanvas();
-                    if (updateStateCallback) updateStateCallback();
-                    btn.innerText = T("加载背景底图");
-                    btn.disabled = false;
-                } else {
-                    btn.innerText = T("图片加载失败");
-                    setTimeout(() => { btn.innerText = T("加载背景底图"); btn.disabled = false; }, 2000);
-                }
-            };
-
-            const executeHandler = (e) => {
-                if (e.type === "executed" && String(e.detail.node) === String(node.id)) {
-                    api.removeEventListener("executed", executeHandler);
-                    api.removeEventListener("execution_cached", executeHandler);
-                    const out = e.detail.output;
-                    if (out && out.background_image) {
-                        processImages(out.background_image);
-                    } else {
-                        btn.innerText = T("未连图或失败"); setTimeout(() => { btn.innerText = T("加载背景底图"); btn.disabled = false; }, 2000);
-                    }
-                } else if (e.type === "execution_cached" && e.detail.nodes.includes(String(node.id))) {
-                    api.removeEventListener("executed", executeHandler);
-                    api.removeEventListener("execution_cached", executeHandler);
-                    if (node.properties.bg_image_paths && node.properties.bg_image_paths.length > 0) {
-                        processImages(node.properties.bg_image_paths);
-                    } else if (node.properties.bg_image_path) {
-                        processImages([node.properties.bg_image_path]);
-                    } else {
-                        btn.innerText = T("无缓存数据"); setTimeout(() => { btn.innerText = T("加载背景底图"); btn.disabled = false; }, 2000);
-                    }
-                }
-            };
-
-            // 🔥 必须在 fetch 发起前绑定监听器，防止错失瞬间返回的缓存命中事件
-            api.addEventListener("executed", executeHandler);
-            api.addEventListener("execution_cached", executeHandler);
-
-            const res = await fetch(getUrl('/prompt'), {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ client_id: api.clientId, prompt: prompt, extra_data: p.workflow })
             });
 
-            if (!res.ok) {
-                api.removeEventListener("executed", executeHandler);
-                api.removeEventListener("execution_cached", executeHandler);
-                throw new Error(T("请求被拒绝"));
+            const loaded = (await Promise.all(loadPromises)).filter(Boolean);
+            if (loaded.length > 0) {
+                state.bg_layers = Array.isArray(state.bg_layers) ? state.bg_layers : [];
+                const firstNewIdx = state.bg_layers.length;
+                state.bg_layers.push(...loaded);
+                state.active_bg_layer_idx = firstNewIdx;
+                node.properties.bg_image_paths = state.bg_layers.map(l => l.filename).filter(Boolean);
+                node.properties.bg_image_path = node.properties.bg_image_paths[0] || null;
+                bgImgObject = state.bg_layers[state.active_bg_layer_idx].imgObject;
+
+                if (!modalContainer || document.body.contains(modalContainer)) {
+                    syncActiveLayerToUI();
+                    renderLayerList();
+                    drawCanvas();
+                    if (updateStateCallback) updateStateCallback();
+                }
+                resetLoadBtn(T("加载背景底图"), 0);
+            } else {
+                resetLoadBtn(T("图片加载失败"), 2000);
+            }
+        };
+
+        try {
+            if (typeof node.triggerPoseEditorAction !== "function") {
+                throw new Error("节点通信方法未就绪");
+            }
+            const result = await node.triggerPoseEditorAction("BACKGROUND");
+            if (result && result.has_data && Array.isArray(result.background_image) && result.background_image.length > 0) {
+                await processImages(result.background_image);
+            } else {
+                resetLoadBtn(T("未连图或失败"), 2000);
             }
         } catch (e) {
-            alert(T("请求执行失败: ") + e);
-            btn.innerText = T("加载背景底图"); btn.disabled = false;
+            console.error("[UniversalPoseEditor] 加载背景底图失败:", e);
+            resetLoadBtn(T("未连图或失败"), 2000);
         }
     };
 
@@ -7398,7 +7382,6 @@ function initEditorEngine(node, poseData, state, updateStateCallback, modalConta
     document.getElementById("dt-z-h").value = workingPose.canvas_height || 512;
     document.getElementById("dt-z-x").value = 0;
     document.getElementById("dt-z-y").value = 0;
-    updateStateCallback();
 
     renderTree();
 
@@ -7412,9 +7395,10 @@ function initEditorEngine(node, poseData, state, updateStateCallback, modalConta
         drawCanvas();
     };
 
-    // 渲染初始图层列表与属性
+    // 先同步已有图层参数到输入框，再执行状态写回，防止空输入框默认值覆盖已有图层宽高
     renderLayerList();
     syncActiveLayerToUI();
+    updateStateCallback();
 
     const getUrl = (path) => window.location.pathname.replace(/\/$/, '') + path;
 
@@ -7535,4 +7519,349 @@ function initEditorEngine(node, poseData, state, updateStateCallback, modalConta
         // 4. 模拟点击取消按钮以销毁整个弹窗 DOM，完成闭环
         document.getElementById("dt-btn-cancel").click();
     };
+};
+
+// =========================================================================
+// 🧩 通用型 Pose 编辑器节点本体注册与统一前端通信引擎 (DataTool.PoseEditor)
+// =========================================================================
+function chainPoseCallback(object, property, callback) {
+    if (object == undefined) return;
+    if (property in object && object[property]) {
+        const callbackOrig = object[property];
+        object[property] = function () {
+            const r = callbackOrig.apply(this, arguments);
+            return callback.apply(this, arguments) ?? r;
+        };
+    } else {
+        object[property] = callback;
+    }
 }
+
+function normalizePoseJsonOutput(val) {
+    if (Array.isArray(val)) {
+        if (val.length > 1 && val.every(item => typeof item === "string" && item.length === 1)) {
+            return val.join("");
+        }
+        return val[0];
+    }
+    return val;
+}
+
+app.registerExtension({
+    name: "DataTool.PoseEditor",
+
+    async beforeRegisterNodeDef(nodeType, nodeData) {
+        if (nodeData.name !== "UniversalPoseEditor") return;
+
+        chainPoseCallback(nodeType.prototype, "onNodeCreated", function () {
+            const node = this;
+
+            // 初始化全量状态持久化记忆树（保留现有 editor_state 结构）
+            node.properties = node.properties || {};
+            node.properties.editor_state = node.properties.editor_state || {
+                zoom: { w: 512, h: 512, mode: "自适应", align: "居中", x: 0, y: 0, collapsed: false },
+                bg: { opacity: 0.5, w: 512, h: 512, x: 0, y: 0, auto_mode: "自适应", auto_align: "居中", collapsed: false, drag_mode: false },
+                ui: {
+                    point_size: 4,
+                    threshold: 0.3,
+                    connect_feet: true,
+                    pose_opacity: 1.0,
+                    left_panel_width: (window.DataTool && window.DataTool.PANEL_CONFIG ? window.DataTool.PANEL_CONFIG.DEFAULT_WIDTH : 520),
+                    tree_expanded: {}
+                },
+                add_pose: { hand: false, face: false, face_pts: "70", foot: false, foot_pts: "3" }
+            };
+
+            // 🌟 统一动作触发器（同时服务“更新关键点”与“加载背景底图”）
+            // 仅在发出的剪枝请求载荷内注入一次性令牌，配合 PromptServer WebSocket 定向通道回传
+            node.triggerPoseEditorAction = async (mode) => {
+                if (node._pose_action_in_flight) {
+                    throw new Error("已有更新请求正在执行");
+                }
+                node._pose_action_in_flight = true;
+
+                // 先主动失焦当前输入控件并等待一帧，确保刚改完的内容已写入节点参数
+                try {
+                    const activeEl = document.activeElement;
+                    if (activeEl && activeEl.id !== "dt-b-load" && typeof activeEl.blur === "function") {
+                        activeEl.blur();
+                    }
+                } catch (e) { }
+                await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 35)));
+
+                const actionMode = String(mode || "KEYPOINT").toUpperCase();
+                const requestId = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+                node._pose_active_req_id = requestId;
+
+                const targetId = String(node.id);
+                const matchNodeId = (id) => {
+                    if (id == null) return false;
+                    const s = String(id);
+                    return s === targetId || s.endsWith(`:${targetId}`);
+                };
+
+                const recursiveAddNodes = (nodeId, oldOutput, newOutput) => {
+                    if (!oldOutput || !oldOutput[nodeId] || newOutput[nodeId]) return newOutput;
+                    const currentNode = oldOutput[nodeId];
+                    newOutput[nodeId] = currentNode;
+                    if (currentNode.inputs) {
+                        for (const inputValue of Object.values(currentNode.inputs)) {
+                            if (Array.isArray(inputValue) && inputValue.length >= 1) {
+                                recursiveAddNodes(String(inputValue[0]), oldOutput, newOutput);
+                            }
+                        }
+                    }
+                    return newOutput;
+                };
+
+                return await new Promise(async (resolve, reject) => {
+                    let settled = false;
+                    let safetyTimer = null;
+                    let executedGraceTimer = null;
+                    let sentPromptId = null;
+
+                    const cleanup = () => {
+                        if (safetyTimer) {
+                            clearTimeout(safetyTimer);
+                            safetyTimer = null;
+                        }
+                        if (executedGraceTimer) {
+                            clearTimeout(executedGraceTimer);
+                            executedGraceTimer = null;
+                        }
+                        if (typeof api !== "undefined" && api.removeEventListener) {
+                            api.removeEventListener("data_tool_pose_editor_update", wsHandler);
+                            api.removeEventListener("executed", executeHandler);
+                            api.removeEventListener("execution_error", errorHandler);
+                            api.removeEventListener("execution_interrupted", errorHandler);
+                        }
+                        if (node._pose_active_req_id === requestId) {
+                            node._pose_active_req_id = null;
+                        }
+                        node._pose_action_in_flight = false;
+                    };
+
+                    const finishResolve = (payload) => {
+                        if (settled) return;
+                        settled = true;
+                        cleanup();
+                        resolve(payload);
+                    };
+
+                    const finishReject = (err) => {
+                        if (settled) return;
+                        settled = true;
+                        cleanup();
+                        reject(err instanceof Error ? err : new Error(String(err)));
+                    };
+
+                    const wsHandler = (e) => {
+                        const detail = e.detail;
+                        if (!detail) return;
+                        const matchByReq = Boolean(detail.request_id && String(detail.request_id) === requestId);
+                        const matchByNode = detail.node_id != null && matchNodeId(detail.node_id) && node._pose_active_req_id === requestId;
+                        if (!matchByReq && !matchByNode) return;
+                        if (detail.mode && String(detail.mode).toUpperCase() !== actionMode) return;
+                        finishResolve(detail);
+                    };
+
+                    const executeHandler = (e) => {
+                        const detail = e.detail;
+                        if (!detail) return;
+                        if (sentPromptId && detail.prompt_id && String(detail.prompt_id) !== sentPromptId) return;
+                        if (matchNodeId(detail.node) || matchNodeId(detail.display_node)) {
+                            const out = detail.output;
+                            if (actionMode === "KEYPOINT" && out?.keypoint_json) {
+                                finishResolve({
+                                    mode: "KEYPOINT",
+                                    request_id: requestId,
+                                    has_data: true,
+                                    keypoint_json: normalizePoseJsonOutput(out.keypoint_json),
+                                });
+                            } else if (actionMode === "BACKGROUND" && out?.background_image) {
+                                finishResolve({
+                                    mode: "BACKGROUND",
+                                    request_id: requestId,
+                                    has_data: true,
+                                    background_image: out.background_image,
+                                });
+                            } else if (!executedGraceTimer) {
+                                // 若节点已执行完毕但无回传内容（例如未连上游输入），留出短暂窗口给 WebSocket 消息，之后直接结束
+                                executedGraceTimer = setTimeout(() => {
+                                    finishResolve({
+                                        mode: actionMode,
+                                        request_id: requestId,
+                                        has_data: false,
+                                    });
+                                }, 120);
+                            }
+                        }
+                    };
+
+                    const errorHandler = (e) => {
+                        const detail = e.detail;
+                        if (sentPromptId && detail?.prompt_id && String(detail.prompt_id) !== sentPromptId) {
+                            return;
+                        }
+                        finishReject(detail?.exception_message || "工作流执行中断或报错");
+                    };
+
+                    safetyTimer = setTimeout(() => {
+                        finishReject("执行超时");
+                    }, 30000);
+
+                    try {
+                        if (typeof api !== "undefined" && api.addEventListener) {
+                            api.addEventListener("data_tool_pose_editor_update", wsHandler);
+                            api.addEventListener("executed", executeHandler);
+                            api.addEventListener("execution_error", errorHandler);
+                            api.addEventListener("execution_interrupted", errorHandler);
+                        }
+
+                        const p = await app.graphToPrompt();
+                        const oldOutput = p?.output || {};
+                        const targetKey = oldOutput[targetId]
+                            ? targetId
+                            : Object.keys(oldOutput).find((k) => k === targetId || k.endsWith(`:${targetId}`));
+
+                        if (!targetKey) {
+                            throw new Error("未在当前工作流中找到目标节点");
+                        }
+
+                        const prunedOutput = {};
+                        recursiveAddNodes(targetKey, oldOutput, prunedOutput);
+
+                        if (prunedOutput[targetKey]?.inputs) {
+                            const rawInputVal = prunedOutput[targetKey].inputs.pose_json;
+                            if (!Array.isArray(rawInputVal)) {
+                                const jsonWidget = node.widgets?.find(w => w.name === "pose_json");
+                                const basePoseJson = typeof rawInputVal === "string"
+                                    ? rawInputVal
+                                    : (typeof jsonWidget?.value === "string" ? jsonWidget.value : "");
+                                prunedOutput[targetKey] = {
+                                    ...prunedOutput[targetKey],
+                                    inputs: {
+                                        ...prunedOutput[targetKey].inputs,
+                                        pose_json: `${basePoseJson}\n#__DATA_TOOL_ACTION__:${actionMode}:${requestId}`
+                                    }
+                                };
+                            }
+                        }
+
+                        const payloadBody = JSON.stringify({
+                            client_id: typeof api !== "undefined" ? api.clientId : undefined,
+                            prompt: prunedOutput,
+                            extra_data: {
+                                extra_pnginfo: {
+                                    workflow: p?.workflow || (app.graph && app.graph.serialize())
+                                }
+                            }
+                        });
+
+                        const res = (typeof api !== "undefined" && typeof api.fetchApi === "function")
+                            ? await api.fetchApi("/prompt", {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: payloadBody
+                            })
+                            : await fetch(window.location.pathname.replace(/\/$/, "") + "/prompt", {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: payloadBody
+                            });
+
+                        if (!res.ok) {
+                            throw new Error(`${T("请求被拒绝")} (${res.status})`);
+                        }
+
+                        const resJson = await res.json().catch(() => null);
+                        if (resJson?.prompt_id) {
+                            sentPromptId = String(resJson.prompt_id);
+                        }
+                        if (resJson?.node_errors && Object.keys(resJson.node_errors).length > 0) {
+                            throw new Error("节点校验错误");
+                        }
+                    } catch (err) {
+                        finishReject(err);
+                    }
+                });
+            };
+
+            // 注入更新关键点按钮（仅主动点击时才会拉取上游关键点并覆写文本框）
+            let keypointBtnBusy = false;
+            const updateBtn = node.addWidget("button", T("🔄 更新关键点"), "update_pose_btn", async () => {
+                if (keypointBtnBusy) return;
+                keypointBtnBusy = true;
+                const oldText = updateBtn.label || updateBtn.name || T("🔄 更新关键点");
+                updateBtn.label = T("获取中...");
+                app.canvas.draw(true, true);
+
+                try {
+                    const result = await node.triggerPoseEditorAction("KEYPOINT");
+                    if (result && result.has_data && result.keypoint_json != null) {
+                        const jsonVal = normalizePoseJsonOutput(result.keypoint_json);
+                        const jsonWidget = node.widgets?.find(w => w.name === "pose_json");
+                        if (jsonWidget && typeof jsonVal === "string") {
+                            jsonWidget.value = jsonVal;
+                            if (jsonWidget.inputEl) {
+                                jsonWidget.inputEl.value = jsonVal;
+                            }
+                            if (jsonWidget.callback) {
+                                jsonWidget.callback(jsonWidget.value);
+                            }
+                            node.graph?.setDirtyCanvas(true, true);
+                        }
+                    }
+                } catch (e) {
+                    console.error("[UniversalPoseEditor] 更新关键点失败:", e);
+                } finally {
+                    keypointBtnBusy = false;
+                    updateBtn.label = oldText;
+                    app.canvas.draw(true, true);
+                    node.graph?.setDirtyCanvas(true, true);
+                }
+            });
+
+            // 注入打开编辑器按钮
+            node.addWidget("button", T("✏️ 编辑关键点"), "edit_pose_btn", () => {
+                const jsonWidget = node.widgets?.find(w => w.name === "pose_json");
+                if (!jsonWidget) return;
+
+                let poseData;
+                if (!jsonWidget.value || jsonWidget.value.trim() === "") {
+                    poseData = { canvas_width: 512, canvas_height: 512, people: [] };
+                } else {
+                    try {
+                        poseData = JSON.parse(jsonWidget.value);
+                    } catch (e) {
+                        alert(T("❌ 无法打开编辑器：文本框中的 JSON 格式无效，请检查！") + "\n" + e.message);
+                        return;
+                    }
+                }
+
+                if (Array.isArray(poseData)) {
+                    if (poseData.length === 1) {
+                        poseData = poseData[0];
+                    } else {
+                        alert(T("❌ 无法打开编辑器：检测到多帧序列(批次)数据！目前仅支持编辑单帧 JSON。"));
+                        return;
+                    }
+                }
+
+                if (!poseData || typeof poseData !== "object" || !poseData.people) {
+                    alert(T("❌ 无法打开编辑器：数据格式不正确，缺少 'people' 键。"));
+                    return;
+                }
+
+                window.DataTool.openUniversalPoseEditor(node, poseData);
+            });
+
+            setTimeout(() => {
+                const sz = node.computeSize();
+                if (node.size[0] < sz[0] || node.size[1] < sz[1]) {
+                    node.setSize([Math.max(node.size[0], sz[0]), Math.max(node.size[1], sz[1])]);
+                }
+            }, 100);
+        });
+    }
+});
