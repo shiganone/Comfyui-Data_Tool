@@ -1,4 +1,4 @@
-﻿import os
+import os
 import re
 import numpy as np
 import folder_paths
@@ -137,7 +137,7 @@ def make_serializable(obj):
     elif isinstance(obj, list): return[make_serializable(item) for item in obj]
     return obj
 
-def get_new_file_path(output_dir, filename_prefix, ext=".json"):
+def get_new_file_path(output_dir, filename_prefix, ext=".json", overwrite=False):
     out_dir_norm = os.path.abspath(output_dir)
     
     # 🔥 修复：必须先判断原字符串是不是绝对路径！否则相对路径会被 abspath 污染成 Comfy 根目录！
@@ -153,12 +153,23 @@ def get_new_file_path(output_dir, filename_prefix, ext=".json"):
             full_output_folder = os.path.dirname(prefix_norm)
             filename = os.path.basename(prefix_norm)
     else:
-        # 如果不是绝对路径，那就是在 output/mask_bin_tensor_data/ 下面的相对路径
+        # 如果不是绝对路径，那就是在 output/xxx_data/ 下面的相对路径
         display_path = filename_prefix.replace("\\", "/")
         full_output_folder = os.path.join(out_dir_norm, os.path.dirname(filename_prefix))
         filename = os.path.basename(filename_prefix)
 
     os.makedirs(full_output_folder, exist_ok=True)
+
+    if overwrite:
+        clean_name = filename.strip()
+        if not clean_name:
+            raise ValueError(f"覆盖保存模式下文件名不能为空，请检查路径前缀: '{filename_prefix}'")
+        if clean_name.lower().endswith(ext.lower()):
+            target_filename = clean_name
+        else:
+            target_filename = f"{clean_name}{ext}"
+        return os.path.join(full_output_folder, target_filename), display_path
+
     pattern = re.compile(rf"^{re.escape(filename)}_(\d{{5}})\{ext}$")
     max_counter = 0
     for f in os.listdir(full_output_folder):
@@ -169,3 +180,24 @@ def get_new_file_path(output_dir, filename_prefix, ext=".json"):
     counter = max_counter + 1
     # 返回真实路径，同时附带给 UI 的文本
     return os.path.join(full_output_folder, f"{filename}_{counter:05d}{ext}"), display_path
+
+
+def write_file_atomic(file_path, write_callback, binary=True):
+    """先写入同目录临时文件再原子替换目标文件，防止保存中断损坏已有文件"""
+    import uuid
+    target_dir = os.path.dirname(os.path.abspath(file_path))
+    os.makedirs(target_dir, exist_ok=True)
+    tmp_path = f"{file_path}.{uuid.uuid4().hex[:8]}.tmp"
+    mode = "wb" if binary else "w"
+    try:
+        with open(tmp_path, mode) as f:
+            write_callback(f)
+        os.replace(tmp_path, file_path)
+    except Exception:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        raise
+

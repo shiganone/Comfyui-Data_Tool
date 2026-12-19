@@ -7547,6 +7547,87 @@ function normalizePoseJsonOutput(val) {
     return val;
 }
 
+const POSE_PENDING_QUEUE_KEY = "__dtPoseEditorPendingQueuePrompts";
+const POSE_API_HOOK_KEY = "__dtPoseEditorApiHookInstalled";
+
+function getPosePendingQueue() {
+    if (!window[POSE_PENDING_QUEUE_KEY]) {
+        window[POSE_PENDING_QUEUE_KEY] = [];
+    }
+    return window[POSE_PENDING_QUEUE_KEY];
+}
+
+function ensurePoseEditorApiHook() {
+    if (typeof api === "undefined" || !api || typeof api.queuePrompt !== "function") {
+        return false;
+    }
+    if (api[POSE_API_HOOK_KEY]) {
+        return true;
+    }
+
+    const origApiQueuePrompt = api.queuePrompt;
+    api.queuePrompt = async function (index, prompt, ...args) {
+        const queue = getPosePendingQueue();
+        const options = args[0];
+        const targets = options && Array.isArray(options.partialExecutionTargets)
+            ? options.partialExecutionTargets.map((id) => String(id))
+            : null;
+
+        let matchedIdx = -1;
+        if (queue.length > 0 && targets && targets.length === 1 && prompt && prompt.output) {
+            const targetId = targets[0];
+            matchedIdx = queue.findIndex((task) => !task.consumed && task.targetKey === targetId);
+        }
+
+        let matchedTask = null;
+        let nextPrompt = prompt;
+        if (matchedIdx !== -1) {
+            matchedTask = queue[matchedIdx];
+            matchedTask.consumed = true;
+            matchedTask.dispatched = true;
+            queue.splice(matchedIdx, 1);
+
+            const targetKey = matchedTask.targetKey;
+            const currentNodeOut = prompt.output[targetKey];
+            if (currentNodeOut && currentNodeOut.inputs && !Array.isArray(currentNodeOut.inputs.pose_json)) {
+                const rawInputVal = currentNodeOut.inputs.pose_json;
+                const basePoseJson = typeof rawInputVal === "string"
+                    ? rawInputVal
+                    : matchedTask.fallbackBasePoseJson;
+                nextPrompt = {
+                    ...prompt,
+                    output: {
+                        ...prompt.output,
+                        [targetKey]: {
+                            ...currentNodeOut,
+                            inputs: {
+                                ...currentNodeOut.inputs,
+                                pose_json: `${basePoseJson}\n#__DATA_TOOL_ACTION__:${matchedTask.actionMode}:${matchedTask.requestId}`
+                            }
+                        }
+                    }
+                };
+            }
+        }
+
+        try {
+            const res = await origApiQueuePrompt.apply(api, [index, nextPrompt, ...args]);
+            if (matchedTask) {
+                matchedTask.onSubmitted?.(res);
+            }
+            return res;
+        } catch (err) {
+            if (matchedTask) {
+                matchedTask.onError?.(err);
+            }
+            throw err;
+        }
+    };
+
+    api[POSE_API_HOOK_KEY] = true;
+    return true;
+}
+
 app.registerExtension({
     name: "DataTool.PoseEditor",
 
@@ -7573,7 +7654,8 @@ app.registerExtension({
             };
 
             // 🌟 统一动作触发器（同时服务“更新关键点”与“加载背景底图”）
-            // 仅在发出的剪枝请求载荷内注入一次性令牌，配合 PromptServer WebSocket 定向通道回传
+            // 走官方 app.queuePrompt + queueNodeIds 局部执行链路（支持惰性分支与前端状态更新），
+            // 仅在 api.queuePrompt 发送阶段对临时执行副本注入一次性动作令牌，不污染画布控件
             node.triggerPoseEditorAction = async (mode) => {
                 if (node._pose_action_in_flight) {
                     throw new Error("已有更新请求正在执行");
@@ -7600,25 +7682,12 @@ app.registerExtension({
                     return s === targetId || s.endsWith(`:${targetId}`);
                 };
 
-                const recursiveAddNodes = (nodeId, oldOutput, newOutput) => {
-                    if (!oldOutput || !oldOutput[nodeId] || newOutput[nodeId]) return newOutput;
-                    const currentNode = oldOutput[nodeId];
-                    newOutput[nodeId] = currentNode;
-                    if (currentNode.inputs) {
-                        for (const inputValue of Object.values(currentNode.inputs)) {
-                            if (Array.isArray(inputValue) && inputValue.length >= 1) {
-                                recursiveAddNodes(String(inputValue[0]), oldOutput, newOutput);
-                            }
-                        }
-                    }
-                    return newOutput;
-                };
-
                 return await new Promise(async (resolve, reject) => {
                     let settled = false;
                     let safetyTimer = null;
                     let executedGraceTimer = null;
                     let sentPromptId = null;
+                    let pendingTask = null;
 
                     const cleanup = () => {
                         if (safetyTimer) {
@@ -7628,6 +7697,14 @@ app.registerExtension({
                         if (executedGraceTimer) {
                             clearTimeout(executedGraceTimer);
                             executedGraceTimer = null;
+                        }
+                        if (pendingTask) {
+                            const queue = getPosePendingQueue();
+                            const idx = queue.indexOf(pendingTask);
+                            if (idx !== -1) {
+                                queue.splice(idx, 1);
+                            }
+                            pendingTask = null;
                         }
                         if (typeof api !== "undefined" && api.removeEventListener) {
                             api.removeEventListener("data_tool_pose_editor_update", wsHandler);
@@ -7668,6 +7745,7 @@ app.registerExtension({
                     const executeHandler = (e) => {
                         const detail = e.detail;
                         if (!detail) return;
+                        if (pendingTask && !pendingTask.dispatched) return;
                         if (sentPromptId && detail.prompt_id && String(detail.prompt_id) !== sentPromptId) return;
                         if (matchNodeId(detail.node) || matchNodeId(detail.display_node)) {
                             const out = detail.output;
@@ -7700,6 +7778,7 @@ app.registerExtension({
 
                     const errorHandler = (e) => {
                         const detail = e.detail;
+                        if (pendingTask && !pendingTask.dispatched) return;
                         if (sentPromptId && detail?.prompt_id && String(detail.prompt_id) !== sentPromptId) {
                             return;
                         }
@@ -7711,6 +7790,10 @@ app.registerExtension({
                     }, 30000);
 
                     try {
+                        if (typeof app?.queuePrompt !== "function" || !ensurePoseEditorApiHook()) {
+                            throw new Error("官方队列接口不可用");
+                        }
+
                         if (typeof api !== "undefined" && api.addEventListener) {
                             api.addEventListener("data_tool_pose_editor_update", wsHandler);
                             api.addEventListener("executed", executeHandler);
@@ -7728,58 +7811,44 @@ app.registerExtension({
                             throw new Error("未在当前工作流中找到目标节点");
                         }
 
-                        const prunedOutput = {};
-                        recursiveAddNodes(targetKey, oldOutput, prunedOutput);
+                        const jsonWidget = node.widgets?.find(w => w.name === "pose_json");
+                        const fallbackBasePoseJson = typeof jsonWidget?.value === "string" ? jsonWidget.value : "";
 
-                        if (prunedOutput[targetKey]?.inputs) {
-                            const rawInputVal = prunedOutput[targetKey].inputs.pose_json;
-                            if (!Array.isArray(rawInputVal)) {
-                                const jsonWidget = node.widgets?.find(w => w.name === "pose_json");
-                                const basePoseJson = typeof rawInputVal === "string"
-                                    ? rawInputVal
-                                    : (typeof jsonWidget?.value === "string" ? jsonWidget.value : "");
-                                prunedOutput[targetKey] = {
-                                    ...prunedOutput[targetKey],
-                                    inputs: {
-                                        ...prunedOutput[targetKey].inputs,
-                                        pose_json: `${basePoseJson}\n#__DATA_TOOL_ACTION__:${actionMode}:${requestId}`
-                                    }
-                                };
-                            }
-                        }
-
-                        const payloadBody = JSON.stringify({
-                            client_id: typeof api !== "undefined" ? api.clientId : undefined,
-                            prompt: prunedOutput,
-                            extra_data: {
-                                extra_pnginfo: {
-                                    workflow: p?.workflow || (app.graph && app.graph.serialize())
+                        pendingTask = {
+                            targetKey,
+                            actionMode,
+                            requestId,
+                            fallbackBasePoseJson,
+                            consumed: false,
+                            dispatched: false,
+                            onSubmitted: (resJson) => {
+                                if (resJson?.prompt_id) {
+                                    sentPromptId = String(resJson.prompt_id);
                                 }
-                            }
-                        });
+                                if (resJson?.node_errors && Object.keys(resJson.node_errors).length > 0) {
+                                    finishReject(new Error("节点校验错误"));
+                                }
+                            },
+                            onError: (err) => {
+                                finishReject(err);
+                            },
+                        };
+                        getPosePendingQueue().push(pendingTask);
 
-                        const res = (typeof api !== "undefined" && typeof api.fetchApi === "function")
-                            ? await api.fetchApi("/prompt", {
-                                method: "POST",
-                                headers: { "Content-Type": "application/json" },
-                                body: payloadBody
-                            })
-                            : await fetch(window.location.pathname.replace(/\/$/, "") + "/prompt", {
-                                method: "POST",
-                                headers: { "Content-Type": "application/json" },
-                                body: payloadBody
-                            });
-
-                        if (!res.ok) {
-                            throw new Error(`${T("请求被拒绝")} (${res.status})`);
+                        let queuedAccepted = false;
+                        const queueingListener = () => {
+                            queuedAccepted = true;
+                        };
+                        api?.addEventListener?.("promptQueueing", queueingListener, { once: true });
+                        let ok = false;
+                        try {
+                            ok = await app.queuePrompt(0, 1, { queueNodeIds: [targetKey] });
+                        } finally {
+                            api?.removeEventListener?.("promptQueueing", queueingListener);
                         }
 
-                        const resJson = await res.json().catch(() => null);
-                        if (resJson?.prompt_id) {
-                            sentPromptId = String(resJson.prompt_id);
-                        }
-                        if (resJson?.node_errors && Object.keys(resJson.node_errors).length > 0) {
-                            throw new Error("节点校验错误");
+                        if (!settled && pendingTask && !pendingTask.dispatched && !queuedAccepted && !ok) {
+                            throw new Error("排队请求被前端拦截或未入队");
                         }
                     } catch (err) {
                         finishReject(err);
