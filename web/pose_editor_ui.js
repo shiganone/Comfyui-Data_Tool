@@ -71,10 +71,12 @@ window.DataTool.openUniversalPoseEditor = function (node, poseData) {
         position: "fixed", top: "0", left: "0", width: "100vw", height: "100vh",
         background: "rgba(0, 0, 0, 0.7)", zIndex: "9999", display: "flex",
         justifyContent: "center", alignItems: "center", fontFamily: "sans-serif",
-        color: "#ddd", fontSize: "14px"
+        color: "#ddd", fontSize: "14px", outline: "none"
     });
     modal.setAttribute("role", "dialog");
     modal.setAttribute("aria-modal", "true");
+    modal.tabIndex = -1;
+    const previousActiveElement = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
     // 选项字典生成器 (值保留中文逻辑供底层计算，但显示使用 T() 翻译)
     const modeOptions = ["自适应", "拉伸", "裁切", "保持", "对齐高度", "对齐宽度"];
@@ -916,6 +918,7 @@ window.DataTool.openUniversalPoseEditor = function (node, poseData) {
     `;
 
     document.body.appendChild(modal);
+    modal.focus({ preventScroll: true });
 
     // ==========================================
     // 监听逻辑：数据绑定与状态持久化更新
@@ -1025,6 +1028,9 @@ window.DataTool.openUniversalPoseEditor = function (node, poseData) {
     document.getElementById("dt-btn-cancel").onclick = () => {
         if (typeof modal._cleanup === "function") modal._cleanup();
         modal.remove();
+        if (previousActiveElement && previousActiveElement.isConnected) {
+            previousActiveElement.focus({ preventScroll: true });
+        }
     };
 
     // 启动渲染与数据流转引擎
@@ -1662,8 +1668,14 @@ function initEditorEngine(node, poseData, state, updateStateCallback, modalConta
     saveHistory(); // 保存初始状态
 
     const undoHandler = (e) => {
-        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        const consumeEvent = () => {
             e.preventDefault();
+            e.stopPropagation();
+            e.stopImmediatePropagation();
+        };
+
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+            consumeEvent();
             if (poseHistory.length > 1) {
                 redoHistory.push(poseHistory.pop());
                 const histState = JSON.parse(poseHistory[poseHistory.length - 1]);
@@ -1682,7 +1694,7 @@ function initEditorEngine(node, poseData, state, updateStateCallback, modalConta
                 calcBBox(true); drawCanvas(); renderTree();
             }
         } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
-            e.preventDefault();
+            consumeEvent();
             if (redoHistory.length > 0) {
                 const nextState = redoHistory.pop();
                 poseHistory.push(nextState);
@@ -1701,12 +1713,17 @@ function initEditorEngine(node, poseData, state, updateStateCallback, modalConta
                 selectionStartPointsSnapshot = histState.selectionStartPointsSnapshot || {};
                 calcBBox(true); drawCanvas(); renderTree();
             }
+        } else if (
+            ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.code) &&
+            !(e.target && (["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName) || e.target.isContentEditable))
+        ) {
+            consumeEvent();
         }
     };
-    document.addEventListener("keydown", undoHandler);
+    window.addEventListener("keydown", undoHandler, true);
     if (modalContainer) {
         modalContainer._cleanup = () => {
-            document.removeEventListener("keydown", undoHandler);
+            window.removeEventListener("keydown", undoHandler, true);
         };
     }
 

@@ -164,7 +164,7 @@ Object.assign(window.DataTool_I18N.ZH, {
         title: "📂 加载图像 (二进制张量)",
         widgets: {
             "image_file": "文件",
-            "absolute_path": "绝对路径",
+            "absolute_path": "绝对/相对路径",
             "frame_start_index": "起始索引",
             "frame_count": "加载长度",
             "reverse_direction": "反向提取"
@@ -177,7 +177,7 @@ Object.assign(window.DataTool_I18N.ZH, {
     <b>输出</b><br>图像：加载的批次。<br>
     <b>参数</b><br>
     • <b>文件</b>: 下拉菜单选择文件，自动扫描 input/image_bin_tensor_data和output/image_bin_tensor_data 文件夹内的所有合法文件。<br>
-    • <b>绝对路径</b>: 若在此处填写带盘符的绝对路径，节点将无视文件下拉菜单的选项，强行从此绝对路径读取。若路径无效则打印警告并自动回退。<br>
+    • <b>绝对/相对路径</b>: 非空时优先于下方下拉列表读取。支持带盘符的绝对路径，或以 output/ 、input/ 开头的官方相对路径，且支持省略 .pkl 后缀；若路径不合法或文件不存在将直接报错。<br>
     • <b>起始索引</b>: 加载批次的起始索引。支持负数，负数为反向查找索引（如 -1 为最后1帧）。<br>
     • <b>加载长度</b>: 要加载的长度。设为 0 代表直接读取到末尾。<br>
     • <b>反向提取</b>: 开启后，从起始索引向前倒推加载选定长度的帧（如起始索引5，长度3，反向切割则截取3、4、5）。
@@ -187,7 +187,7 @@ Object.assign(window.DataTool_I18N.ZH, {
         title: "📂 加载遮罩 (二进制张量)",
         widgets: {
             "mask_file": "文件",
-            "absolute_path": "绝对路径",
+            "absolute_path": "绝对/相对路径",
             "frame_start_index": "起始索引",
             "frame_count": "加载长度",
             "reverse_direction": "反向提取"
@@ -200,7 +200,7 @@ Object.assign(window.DataTool_I18N.ZH, {
     <b>输出</b><br>遮罩：加载的批次。<br>
     <b>参数</b><br>
     • <b>文件</b>: 下拉菜单选择文件，自动扫描 input/mask_bin_tensor_data和output/mask_bin_tensor_data 文件夹内的所有合法文件。<br>
-    • <b>绝对路径</b>: 若在此处填写带盘符的绝对路径，节点将无视文件下拉菜单的选项，强行从此绝对路径读取。若路径无效则打印警告并自动回退。<br>
+    • <b>绝对/相对路径</b>: 非空时优先于下方下拉列表读取。支持带盘符的绝对路径，或以 output/ 、input/ 开头的官方相对路径，且支持省略 .pkl 后缀；若路径不合法或文件不存在将直接报错。<br>
     • <b>起始索引</b>: 加载批次的起始索引。支持负数，负数为反向查找索引（如 -1 为最后1帧）。<br>
     • <b>加载长度</b>: 要加载的长度。设为 0 代表直接读取到末尾。<br>
     • <b>反向提取</b>: 开启后，从起始索引向前倒推加载选定长度的帧（如起始索引5，长度3，反向切割则截取3、4、5）。

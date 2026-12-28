@@ -12,6 +12,78 @@ from ..utils import get_file_list, make_serializable, get_new_file_path, calcula
 
 offload_device = mm.unet_offload_device()
 
+_WIN_ABS_PATTERN = re.compile(r"^[a-zA-Z]:([\\/]|$)")
+
+
+def _is_abs_or_drive_path(path_str: str) -> bool:
+    if os.path.isabs(path_str):
+        return True
+    if _WIN_ABS_PATTERN.match(path_str):
+        return True
+    if path_str.startswith("\\\\"):
+        return True
+    return False
+
+
+def _resolve_bin_tensor_manual_path(manual_path: str) -> str:
+    raw = str(manual_path).strip()
+    if (raw.startswith('"') and raw.endswith('"')) or (raw.startswith("'") and raw.endswith("'")):
+        raw = raw[1:-1].strip()
+
+    if not raw:
+        raise ValueError("手动路径为空。")
+
+    if _is_abs_or_drive_path(raw):
+        candidate = os.path.abspath(raw)
+    else:
+        norm = raw.replace("\\", "/").strip()
+        lower = norm.lower()
+        if lower == "output" or lower.startswith("output/"):
+            base_dir = os.path.abspath(folder_paths.get_output_directory())
+            sub = norm[6:].lstrip("/")
+        elif lower == "input" or lower.startswith("input/"):
+            base_dir = os.path.abspath(folder_paths.get_input_directory())
+            sub = norm[5:].lstrip("/")
+        else:
+            raise ValueError(f"路径地址不合法: '{raw}'。必须为带盘符的绝对路径，或以 output/ 、input/ 开头。")
+
+        if not sub:
+            raise ValueError(f"手动路径仅支持加载单个文件，不能直接指向根目录 '{norm}'。")
+
+        sub_parts = [p for p in sub.split("/") if p]
+        candidate = os.path.abspath(os.path.join(base_dir, *sub_parts))
+
+    if candidate.lower().endswith(".pkl"):
+        if os.path.isdir(candidate):
+            raise ValueError(f"手动路径仅支持加载单个文件，不能指向文件夹: '{candidate}'")
+        if not os.path.isfile(candidate):
+            raise FileNotFoundError(f"找不到指定的 .pkl 文件: '{candidate}'")
+        return candidate
+
+    pkl_candidate = f"{candidate}.pkl"
+    if os.path.isfile(pkl_candidate):
+        return pkl_candidate
+
+    if os.path.isdir(candidate):
+        raise ValueError(f"手动路径仅支持加载单个文件，不能直接加载文件夹: '{candidate}'")
+
+    raise FileNotFoundError(f"找不到指定的 .pkl 文件: '{pkl_candidate}'")
+
+
+def _resolve_bin_tensor_input_file(selected_file: str, absolute_path: str, folder_name: str, label: str) -> str:
+    manual_raw = str(absolute_path or "").strip()
+    if manual_raw:
+        return _resolve_bin_tensor_manual_path(manual_raw)
+
+    if not selected_file or selected_file == "none":
+        raise ValueError(f"No {label} file selected.")
+    pfx, rel_path = selected_file.split("/", 1)
+    base_dir = folder_paths.get_input_directory() if pfx == "input" else folder_paths.get_output_directory()
+    file_path = os.path.join(base_dir, folder_name, rel_path)
+    if not os.path.isfile(file_path):
+        raise FileNotFoundError(f"找不到指定的 {label} .pkl 文件: '{file_path}'")
+    return file_path
+
 
 class SaveNLFPose(io.ComfyNode):
     @classmethod
@@ -320,7 +392,10 @@ class LoadMaskBinTensor:
         return {
             "required": {
                 "mask_file": (get_file_list("mask_bin_tensor_data", ext=".pkl"), ),
-                "absolute_path": ("STRING", {"default": "", "tooltip": "若填写绝对路径，优先读取。若无效将打印警告并回退。"}),
+                "absolute_path": ("STRING", {
+                    "default": "",
+                    "tooltip": "支持带盘符绝对路径，或以 output/ 、input/ 开头的相对路径（可省略 .pkl 后缀）。非空时优先于下方下拉菜单读取。",
+                }),
                 "frame_start_index": ("INT", {"default": 0, "min": -100000, "max": 100000, "step": 1}),
                 "frame_count": ("INT", {"default": 0, "min": 0, "max": 100000, "step": 1}),
                 "reverse_direction": ("BOOLEAN", {"default": False, "tooltip": "True为向左(前)提取"}),
@@ -331,18 +406,17 @@ class LoadMaskBinTensor:
     FUNCTION = "load"
     CATEGORY = "Data_Tool/Data_Save_Load"
 
+    @classmethod
+    def IS_CHANGED(cls, mask_file, absolute_path, frame_start_index, frame_count, reverse_direction):
+        try:
+            file_path = _resolve_bin_tensor_input_file(mask_file, absolute_path, "mask_bin_tensor_data", "Mask")
+            st = os.stat(file_path)
+            return (file_path, st.st_mtime_ns, st.st_size, frame_start_index, frame_count, reverse_direction)
+        except Exception:
+            return float("NaN")
+
     def load(self, mask_file, absolute_path, frame_start_index, frame_count, reverse_direction):
-        abs_path = absolute_path.strip()
-        file_path = None
-        if abs_path:
-            if os.path.isabs(abs_path) and os.path.exists(abs_path): file_path = abs_path
-            else: print(f"\n⚠️[NLF Warning] 绝对路径无效或不存在: '{abs_path}'，自动回退到下拉菜单！\n")
-        
-        if file_path is None:
-            if mask_file == "none": raise ValueError("No Mask file selected.")
-            pfx, rel_path = mask_file.split("/", 1)
-            base_dir = folder_paths.get_input_directory() if pfx == "input" else folder_paths.get_output_directory()
-            file_path = os.path.join(base_dir, "mask_bin_tensor_data", rel_path)
+        file_path = _resolve_bin_tensor_input_file(mask_file, absolute_path, "mask_bin_tensor_data", "Mask")
         
         # 🔥 原生 Pickle 读取
         with open(file_path, "rb") as f:
@@ -504,7 +578,10 @@ class LoadImageBinTensor:
         return {
             "required": {
                 "image_file": (get_file_list("image_bin_tensor_data", ext=".pkl"), ),
-                "absolute_path": ("STRING", {"default": "", "tooltip": "若填写绝对路径，优先读取。若无效将打印警告并回退。"}),
+                "absolute_path": ("STRING", {
+                    "default": "",
+                    "tooltip": "支持带盘符绝对路径，或以 output/ 、input/ 开头的相对路径（可省略 .pkl 后缀）。非空时优先于下方下拉菜单读取。",
+                }),
                 "frame_start_index": ("INT", {"default": 0, "min": -100000, "max": 100000, "step": 1}),
                 "frame_count": ("INT", {"default": 0, "min": 0, "max": 100000, "step": 1}),
                 "reverse_direction": ("BOOLEAN", {"default": False, "tooltip": "True为向左(前)提取"}),
@@ -515,18 +592,17 @@ class LoadImageBinTensor:
     FUNCTION = "load"
     CATEGORY = "Data_Tool/Data_Save_Load"
 
+    @classmethod
+    def IS_CHANGED(cls, image_file, absolute_path, frame_start_index, frame_count, reverse_direction):
+        try:
+            file_path = _resolve_bin_tensor_input_file(image_file, absolute_path, "image_bin_tensor_data", "Image")
+            st = os.stat(file_path)
+            return (file_path, st.st_mtime_ns, st.st_size, frame_start_index, frame_count, reverse_direction)
+        except Exception:
+            return float("NaN")
+
     def load(self, image_file, absolute_path, frame_start_index, frame_count, reverse_direction):
-        abs_path = absolute_path.strip()
-        file_path = None
-        if abs_path:
-            if os.path.isabs(abs_path) and os.path.exists(abs_path): file_path = abs_path
-            else: print(f"\n⚠️ [NLF Warning] 绝对路径无效或不存在: '{abs_path}'，自动回退到下拉菜单！\n")
-        
-        if file_path is None:
-            if image_file == "none": raise ValueError("No Image file selected.")
-            pfx, rel_path = image_file.split("/", 1)
-            base_dir = folder_paths.get_input_directory() if pfx == "input" else folder_paths.get_output_directory()
-            file_path = os.path.join(base_dir, "image_bin_tensor_data", rel_path)
+        file_path = _resolve_bin_tensor_input_file(image_file, absolute_path, "image_bin_tensor_data", "Image")
         
         with open(file_path, "rb") as f:
             payload = pickle.load(f)
@@ -563,9 +639,6 @@ class LoadImageBinTensor:
 
 
 # ================= 💾 Latent 潜空间批次 IO (支持标准张量 & 官方 AV NestedTensor) =================
-_LATENT_WIN_ABS_PATTERN = re.compile(r"^[a-zA-Z]:([\\/]|$)")
-
-
 def _get_nested_tensor_cls():
     from comfy.nested_tensor import NestedTensor
     return NestedTensor
@@ -785,76 +858,6 @@ def _deserialize_latent_extra(value):
     return value
 
 
-def _is_latent_abs_or_drive_path(path_str: str) -> bool:
-    if os.path.isabs(path_str):
-        return True
-    if _LATENT_WIN_ABS_PATTERN.match(path_str):
-        return True
-    if path_str.startswith("\\\\"):
-        return True
-    return False
-
-
-def _resolve_latent_manual_path(manual_path: str) -> str:
-    raw = str(manual_path).strip()
-    if (raw.startswith('"') and raw.endswith('"')) or (raw.startswith("'") and raw.endswith("'")):
-        raw = raw[1:-1].strip()
-
-    if not raw:
-        raise ValueError("手动路径为空。")
-
-    if _is_latent_abs_or_drive_path(raw):
-        candidate = os.path.abspath(raw)
-    else:
-        norm = raw.replace("\\", "/").strip()
-        lower = norm.lower()
-        if lower == "output" or lower.startswith("output/"):
-            base_dir = os.path.abspath(folder_paths.get_output_directory())
-            sub = norm[6:].lstrip("/")
-        elif lower == "input" or lower.startswith("input/"):
-            base_dir = os.path.abspath(folder_paths.get_input_directory())
-            sub = norm[5:].lstrip("/")
-        else:
-            raise ValueError(f"路径地址不合法: '{raw}'。必须为带盘符的绝对路径，或以 output/ 、input/ 开头。")
-
-        if not sub:
-            raise ValueError(f"手动路径仅支持加载单个文件，不能直接指向根目录 '{norm}'。")
-
-        sub_parts = [p for p in sub.split("/") if p]
-        candidate = os.path.abspath(os.path.join(base_dir, *sub_parts))
-
-    if candidate.lower().endswith(".pkl"):
-        if os.path.isdir(candidate):
-            raise ValueError(f"手动路径仅支持加载单个文件，不能指向文件夹: '{candidate}'")
-        if not os.path.isfile(candidate):
-            raise FileNotFoundError(f"找不到指定的 .pkl 文件: '{candidate}'")
-        return candidate
-
-    pkl_candidate = f"{candidate}.pkl"
-    if os.path.isfile(pkl_candidate):
-        return pkl_candidate
-
-    if os.path.isdir(candidate):
-        raise ValueError(f"手动路径仅支持加载单个文件，不能直接加载文件夹: '{candidate}'")
-
-    raise FileNotFoundError(f"找不到指定的 .pkl 文件: '{pkl_candidate}'")
-
-
-def _resolve_latent_input_file(latent_file: str, absolute_path: str) -> str:
-    manual_raw = str(absolute_path or "").strip()
-    if manual_raw:
-        return _resolve_latent_manual_path(manual_raw)
-
-    if not latent_file or latent_file == "none":
-        raise ValueError("No Latent file selected.")
-    pfx, rel_path = latent_file.split("/", 1)
-    base_dir = folder_paths.get_input_directory() if pfx == "input" else folder_paths.get_output_directory()
-    file_path = os.path.join(base_dir, "latent_bin_tensor_data", rel_path)
-    if not os.path.isfile(file_path):
-        raise FileNotFoundError(f"找不到指定的 Latent .pkl 文件: '{file_path}'")
-    return file_path
-
-
 class SaveLatentBinTensor(io.ComfyNode):
     @classmethod
     def define_schema(cls):
@@ -964,14 +967,14 @@ class LoadLatentBinTensor:
     @classmethod
     def IS_CHANGED(cls, latent_file, absolute_path, frame_start_index, frame_count, reverse_direction):
         try:
-            file_path = _resolve_latent_input_file(latent_file, absolute_path)
+            file_path = _resolve_bin_tensor_input_file(latent_file, absolute_path, "latent_bin_tensor_data", "Latent")
             st = os.stat(file_path)
             return (file_path, st.st_mtime_ns, st.st_size, frame_start_index, frame_count, reverse_direction)
         except Exception:
             return float("NaN")
 
     def load(self, latent_file, absolute_path, frame_start_index, frame_count, reverse_direction):
-        file_path = _resolve_latent_input_file(latent_file, absolute_path)
+        file_path = _resolve_bin_tensor_input_file(latent_file, absolute_path, "latent_bin_tensor_data", "Latent")
 
         with open(file_path, "rb") as f:
             payload = pickle.load(f)

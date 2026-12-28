@@ -127,7 +127,7 @@ Object.assign(window.DataTool_I18N.EN, {
     <b>Outputs</b><br>image: Loaded batch.<br>
     <b>Parameters</b><br>
     • <b>image_file</b>: Dropdown menu to select file, auto-scans input/image_bin_tensor_data and output/image_bin_tensor_data.<br>
-    • <b>absolute_path</b>: If filled with an absolute path, this node ignores the dropdown menu and reads directly from this path. Prints warning and auto-fallbacks if invalid.<br>
+    • <b>absolute_path</b>: Takes priority when non-empty. Supports absolute/drive paths as well as paths starting with output/ or input/ (optional .pkl extension). Raises an explicit error if invalid or missing.<br>
     • <b>frame_start_index</b>: Starting frame to load. Supports negative indexing (e.g., -1 is the last frame).<br>
     • <b>frame_count</b>: Length to load. 0 means loading to the end.<br>
     • <b>reverse_direction</b>: If enabled, extracts backward from the start index for the specified length.
@@ -143,7 +143,7 @@ Object.assign(window.DataTool_I18N.EN, {
     <b>Outputs</b><br>mask: Loaded batch.<br>
     <b>Parameters</b><br>
     • <b>mask_file</b>: Dropdown menu to select file, auto-scans input/mask_bin_tensor_data and output/mask_bin_tensor_data.<br>
-    • <b>absolute_path</b>: If filled with an absolute path, this node ignores the dropdown menu and reads directly from this path. Prints warning and auto-fallbacks if invalid.<br>
+    • <b>absolute_path</b>: Takes priority when non-empty. Supports absolute/drive paths as well as paths starting with output/ or input/ (optional .pkl extension). Raises an explicit error if invalid or missing.<br>
     • <b>frame_start_index</b>: Starting frame to load. Supports negative indexing (e.g., -1 is the last frame).<br>
     • <b>frame_count</b>: Length to load. 0 means loading to the end.<br>
     • <b>reverse_direction</b>: If enabled, extracts backward from the start index for the specified length.
